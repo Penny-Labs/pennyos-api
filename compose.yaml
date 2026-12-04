@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: pennyos
+      POSTGRES_USER: pennyos
+      POSTGRES_PASSWORD: pennyos_local
+    ports:
+      - "127.0.0.1:${PENNYOS_POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pennyos", "-d", "pennyos"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  postgres-data:

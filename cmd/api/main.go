@@ -1,15 +1,11 @@
 package main
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/go-logr/zapr"
-	"github.com/penny-labs/pennyos-api/internal/config"
-	"github.com/penny-labs/pennyos-api/internal/server"
 	"go.uber.org/zap"
 )
 
@@ -26,16 +22,11 @@ func run() int {
 	defer func() { _ = zapLogger.Sync() }()
 	logger := zapr.NewLogger(zapLogger).WithName("pennyos-api")
 
-	cfg, err := config.Load()
-	if err != nil {
-		logger.Error(err, "load configuration")
-		return 1
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := server.New(cfg.HTTPAddr, logger).Run(ctx); err != nil {
-		logger.Error(err, "HTTP server failed", "addr", cfg.HTTPAddr)
+	if err := newRootCommand(logger).Execute(); err != nil {
+		if !errors.Is(err, errExecutionFailed) {
+			// Cobra can include raw arguments in validation errors.
+			logger.Error(errInvalidCommand, "invalid command")
+		}
 		return 1
 	}
 	return 0

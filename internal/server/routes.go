@@ -1,17 +1,16 @@
 package server
 
 import (
-	"io"
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/penny-labs/pennyos-api/internal/handlers/health"
 )
 
-func newRouter() http.Handler {
+func newRouter(checkReady func(context.Context) error) http.Handler {
 	router := chi.NewRouter()
-	router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = io.WriteString(w, "OK")
-	})
+	router.Get("/healthz", health.Liveness)
+	router.Get("/readyz", health.Readiness(checkReady))
 	return router
 }

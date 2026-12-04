@@ -11,6 +11,7 @@ import (
 
 const (
 	httpAddrEnv = "PENNYOS_HTTP_ADDR"
+	databaseEnv = "PENNYOS_DATABASE_URL"
 	dotenvAddr  = "127.0.0.1:8081"
 	defaultAddr = "127.0.0.1:8080"
 )
@@ -24,14 +25,17 @@ var _ = ginkgo.Describe("Load", func() {
 	ginkgo.BeforeEach(func() {
 		test := ginkgo.GinkgoT()
 		test.Chdir(test.TempDir())
-		test.Setenv(httpAddrEnv, "")
-		gomega.Expect(os.Unsetenv(httpAddrEnv)).To(gomega.Succeed())
+		for _, key := range []string{httpAddrEnv, databaseEnv} {
+			test.Setenv(key, "")
+			gomega.Expect(os.Unsetenv(key)).To(gomega.Succeed())
+		}
 	})
 
 	ginkgo.It("uses the default when .env and the process variable are absent", func() {
 		cfg, err := config.Load()
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(cfg.HTTPAddr).To(gomega.Equal(defaultAddr))
+		gomega.Expect(cfg.Database).To(gomega.BeNil())
 	})
 
 	ginkgo.It("loads the address from .env", func() {
@@ -99,6 +103,42 @@ var _ = ginkgo.Describe("Load", func() {
 		_, err := config.Load()
 		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring(".env")))
 	})
+
+	ginkgo.It("loads an optional PostgreSQL URL from .env and allows environment overrides", func() {
+		writeDotenv(databaseEnv + "=postgres://demo@127.0.0.1:55432/from_file?sslmode=disable\n")
+		cfg, err := config.Load()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(cfg.Database).NotTo(gomega.BeNil())
+		gomega.Expect(cfg.Database.ConnConfig.Database).To(gomega.Equal("from_file"))
+
+		ginkgo.GinkgoT().Setenv(databaseEnv, "postgresql://demo@127.0.0.1:55432/from_env?sslmode=disable")
+		cfg, err = config.Load()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(cfg.Database).NotTo(gomega.BeNil())
+		gomega.Expect(cfg.Database.ConnConfig.Database).To(gomega.Equal("from_env"))
+	})
+
+	ginkgo.It("leaves the database unconfigured for an empty environment override", func() {
+		writeDotenv(databaseEnv + "=postgres://demo@127.0.0.1:55432/pennyos?sslmode=disable\n")
+		ginkgo.GinkgoT().Setenv(databaseEnv, "")
+		cfg, err := config.Load()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(cfg.Database).To(gomega.BeNil())
+	})
+
+	ginkgo.DescribeTable("rejects invalid PostgreSQL URLs without exposing credentials",
+		func(value string) {
+			ginkgo.GinkgoT().Setenv(databaseEnv, value)
+			_, err := config.Load()
+			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring(databaseEnv)))
+			gomega.Expect(err).NotTo(gomega.MatchError(gomega.ContainSubstring("private-marker")))
+		},
+		ginkgo.Entry("wrong scheme", "https://demo:private-marker@localhost/pennyos"),
+		ginkgo.Entry("missing host", "postgres://demo:private-marker@/pennyos"),
+		ginkgo.Entry("missing database", "postgres://demo:private-marker@localhost/"),
+		ginkgo.Entry("database cleared by a query parameter", "postgres://demo:private-marker@localhost/pennyos?dbname="),
+		ginkgo.Entry("invalid port", "postgres://demo:private-marker@localhost:99999/pennyos"),
+	)
 })
 
 func writeDotenv(contents string) {

@@ -17,11 +17,11 @@ type Server struct {
 }
 
 // New configures a server to listen on addr when Run is called.
-func New(addr string, logger logr.Logger) *Server {
+func New(addr string, logger logr.Logger, checkReady func(context.Context) error) *Server {
 	return &Server{
 		httpServer: &http.Server{
 			Addr:              addr,
-			Handler:           newRouter(),
+			Handler:           newRouter(checkReady),
 			ReadHeaderTimeout: 5 * time.Second,
 		},
 		logger: logger.WithName("http").WithValues("addr", addr),
