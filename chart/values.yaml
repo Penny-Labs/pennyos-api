@@ -1,0 +1,16 @@
+replicaCount: 1
+
+image:
+  repository: pennyos-api
+  tag: local
+imagePullSecrets: []
+
+resources: {}
+
+service:
+  port: 8080
+
+database:
+  existingSecret:
+    name: ""
+    key: PENNYOS_DATABASE_URL
