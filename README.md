@@ -105,14 +105,31 @@ The image runs as a non-root user, listens on port `8080`, and defaults to `serv
 make check
 ```
 
-`make check` runs `make build`, `make vet`, and `make test`. The build writes `bin/pennyos-api`. The Ginkgo and Gomega specs run through `go test ./...`.
+`make check` runs `make build`, `make vet`, and `make test`. The build writes `bin/pennyos-api`. The unit specs run through `go test ./...`.
 
 Run `make contract-check` to validate the [OpenAPI contract](api/openapi.yaml) and check the health probe responses against it. This check runs without PostgreSQL.
 
-GitHub Actions runs module tidiness, lint, and tests as separate jobs on pull requests and pushes to `main`. The container image build starts after all three jobs pass. It uploads `pennyos-api-image.tar` for one day. Dependent jobs can download the artifact named by `needs.build.outputs.image_artifact` and use `docker load --input pennyos-api-image.tar` to restore the tag in `needs.build.outputs.image`.
+GitHub Actions runs module tidiness, lint, and tests as separate jobs on pull requests and pushes to `main`. The container image build starts after all three jobs pass and uploads `pennyos-api-image.tar` for one day. The end-to-end job loads that image and runs `make e2e-test` against fresh PostgreSQL.
+
+Other dependent jobs can download the artifact named by `needs.build.outputs.image_artifact` and use `docker load --input pennyos-api-image.tar` to restore the tag in `needs.build.outputs.image`.
 
 The test job checks readiness against a fresh PostgreSQL database. To reproduce that check locally, set `PENNYOS_TEST_DATABASE_URL` to a fresh, disposable PostgreSQL database and run `make integration-check`. It starts the API on `127.0.0.1:18080`, verifies that `/readyz` returns HTTP `503`, applies migrations, then checks for HTTP `200`.
 
 Run `make help` to list the Make targets and what they do.
 
 Run `bin/pennyos-api` to list available commands. Run `bin/pennyos-api serve --help` or `bin/pennyos-api migrate up --help` for command-specific help.
+
+### Run the end-to-end suite locally
+
+The suite starts the API image, verifies that `/readyz` returns HTTP `503`, runs `migrate up` from the same image, and checks for HTTP `200` on the running API. Use a fresh Compose project for each run. The final command deletes that project's disposable database volume.
+
+```sh
+make docker-build
+e2e_project="pennyos-e2e-$(date +%s)-$$"
+PENNYOS_POSTGRES_PORT=55433 docker compose -p "$e2e_project" up -d --wait postgres
+PENNYOS_E2E_IMAGE=pennyos-api:local \
+  PENNYOS_E2E_NETWORK="${e2e_project}_default" \
+  PENNYOS_TEST_DATABASE_URL='postgres://pennyos:pennyos_local@postgres:5432/pennyos?sslmode=disable' \
+  make e2e-test
+docker compose -p "$e2e_project" down --volumes
+```
