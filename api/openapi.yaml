@@ -1,0 +1,43 @@
+openapi: 3.1.0
+info:
+  title: PennyOS API
+  version: 0.1.0
+  description: HTTP health probes for the PennyOS API.
+paths:
+  /healthz:
+    get:
+      operationId: getLiveness
+      summary: Check HTTP liveness
+      description: Check that the API process can serve HTTP requests.
+      responses:
+        "200":
+          $ref: "#/components/responses/ProbeOK"
+  /readyz:
+    get:
+      operationId: getReadiness
+      summary: Check database readiness
+      description: >-
+        Verify that PostgreSQL is reachable, the pennyos schema exists, and
+        the migration ledger records a clean version of at least 1. The
+        database check has a two-second deadline.
+      responses:
+        "200":
+          $ref: "#/components/responses/ProbeOK"
+        "503":
+          description: PostgreSQL configuration is missing, or the database or schema check failed.
+          content:
+            text/plain:
+              schema:
+                type: string
+                enum: ["NOT READY"]
+              example: "NOT READY"
+components:
+  responses:
+    ProbeOK:
+      description: The probe succeeded.
+      content:
+        text/plain:
+          schema:
+            type: string
+            enum: ["OK"]
+          example: "OK"

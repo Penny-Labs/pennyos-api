@@ -89,6 +89,8 @@ make check
 
 `make check` runs `make build`, `make vet`, and `make test`. The build writes `bin/pennyos-api`. The Ginkgo and Gomega specs run through `go test ./...`.
 
+Run `make contract-check` to validate the [OpenAPI contract](api/openapi.yaml) and check the health probe responses against it. This check runs without PostgreSQL.
+
 Run `make help` to list the Make targets and what they do.
 
 Run `bin/pennyos-api` to list available commands. Run `bin/pennyos-api serve --help` or `bin/pennyos-api migrate up --help` for command-specific help.

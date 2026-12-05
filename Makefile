@@ -1,7 +1,7 @@
 API_COMMAND := go run ./cmd/api
 DB_START_COMMAND := ./scripts/start-postgres.sh
 
-.PHONY: build run start db-start vet test check migrate-up help
+.PHONY: build run start db-start vet test contract-check check migrate-up help
 
 build: ## Build the API binary
 	go build -o bin/pennyos-api ./cmd/api
@@ -25,10 +25,13 @@ vet: ## Run Go vet
 test: ## Run the Go test suites
 	go test ./...
 
+contract-check: ## Validate OpenAPI against the HTTP router
+	go test -count=1 -v ./internal/server -ginkgo.label-filter=contract -ginkgo.fail-on-empty
+
 check: build vet test ## Build, vet, and test the API
 
 migrate-up: ## Apply migrations to the configured database
 	$(API_COMMAND) migrate up
 
 help: ## List available Make targets
-	@awk 'BEGIN { FS = ":.*## "; print "Available targets" } /^[a-z][a-z-]*:.*## / { printf "  %-12s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+	@awk 'BEGIN { FS = ":.*## "; print "Available targets" } /^[a-z][a-z-]*:.*## / { printf "  %-16s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
