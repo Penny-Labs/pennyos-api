@@ -91,6 +91,8 @@ make check
 
 Run `make contract-check` to validate the [OpenAPI contract](api/openapi.yaml) and check the health probe responses against it. This check runs without PostgreSQL.
 
+GitHub Actions runs module tidiness, lint, and tests as separate jobs on pull requests and pushes to `main`. The test job checks readiness against a fresh PostgreSQL database. To reproduce that check locally, set `PENNYOS_TEST_DATABASE_URL` to a fresh, disposable PostgreSQL database and run `make integration-check`. It starts the API on `127.0.0.1:18080`, verifies that `/readyz` returns HTTP `503`, applies migrations, then checks for HTTP `200`.
+
 Run `make help` to list the Make targets and what they do.
 
 Run `bin/pennyos-api` to list available commands. Run `bin/pennyos-api serve --help` or `bin/pennyos-api migrate up --help` for command-specific help.

@@ -30,7 +30,7 @@ func MigrateUp(poolConfig *pgxpool.Config) error {
 	if err != nil {
 		return fmt.Errorf("open embedded migrations: %w", err)
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 
 	connConfig := poolConfig.ConnConfig.Copy()
 	connConfig.RuntimeParams["lock_timeout"] = "10s"
@@ -44,7 +44,7 @@ func MigrateUp(poolConfig *pgxpool.Config) error {
 		_ = db.Close()
 		return errors.New("could not connect to PostgreSQL or initialize the migration ledger")
 	}
-	defer driver.Close()
+	defer func() { _ = driver.Close() }()
 
 	runner, err := migrate.NewWithInstance("iofs", source, "pgx5", driver)
 	if err != nil {
