@@ -1,10 +1,14 @@
 API_COMMAND := go run ./cmd/api
 DB_START_COMMAND := ./scripts/start-postgres.sh
+IMG ?= pennyos-api:local
 
-.PHONY: build run start db-start vet test contract-check integration-check check migrate-up help
+.PHONY: build docker-build run start db-start vet test contract-check integration-check check migrate-up help
 
 build: ## Build the API binary
 	go build -o bin/pennyos-api ./cmd/api
+
+docker-build: ## Build the API container image
+	DOCKER_BUILDKIT=1 docker build -t "$(IMG)" .
 
 run: ## Run the API with the current configuration
 	$(API_COMMAND) serve

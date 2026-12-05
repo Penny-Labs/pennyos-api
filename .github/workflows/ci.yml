@@ -71,3 +71,34 @@ jobs:
         env:
           PENNYOS_TEST_DATABASE_URL: postgres://pennyos:pennyos_ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/pennyos?sslmode=disable
         run: make integration-check
+
+  build:
+    needs: [lint, tidy, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      image: ${{ steps.image.outputs.tag }}
+      image_artifact: ${{ steps.image.outputs.artifact }}
+    env:
+      IMAGE_TAG: pennyos-api:ci
+      IMAGE_ARTIFACT: pennyos-api-image-${{ github.run_attempt }}
+      IMAGE_TAR: pennyos-api-image.tar
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set image metadata
+        id: image
+        run: printf 'tag=%s\nartifact=%s\n' "$IMAGE_TAG" "$IMAGE_ARTIFACT" >> "$GITHUB_OUTPUT"
+      - name: Build the API image
+        run: make docker-build IMG="$IMAGE_TAG"
+      - name: Save image archive
+        run: docker save --output "$RUNNER_TEMP/$IMAGE_TAR" "$IMAGE_TAG"
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ steps.image.outputs.artifact }}
+          path: ${{ runner.temp }}/${{ env.IMAGE_TAR }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

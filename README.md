@@ -81,6 +81,24 @@ For a database with data you want to keep, take and verify a backup before apply
 
 To **delete all data** in a disposable Compose database, check the project and volume names first, then run `docker compose down --volumes`. Start the service and rerun `make migrate-up` to initialize the new volume.
 
+## Run the container image
+
+Build the API image and start the bundled PostgreSQL service on a dedicated Compose network.
+
+```sh
+make docker-build
+docker compose -p pennyos-container up -d --wait postgres
+pennyos_container_dsn='postgres://pennyos:pennyos_local@postgres:5432/pennyos?sslmode=disable'
+docker run --rm --network pennyos-container_default \
+  -e "PENNYOS_DATABASE_URL=$pennyos_container_dsn" pennyos-api:local migrate up
+docker run --rm --network pennyos-container_default -p 127.0.0.1:8080:8080 \
+  -e "PENNYOS_DATABASE_URL=$pennyos_container_dsn" pennyos-api:local serve
+```
+
+The build defaults to `pennyos-api:local`. Set `IMG` to select a different tag, for example `make docker-build IMG=pennyos-api:dev`.
+
+The image runs as a non-root user, listens on port `8080`, and defaults to `serve`. Check `http://127.0.0.1:8080/readyz` after startup. Use `docker compose -p pennyos-container down` to stop PostgreSQL and keep its volume.
+
 ## Build and check
 
 ```sh
@@ -91,7 +109,9 @@ make check
 
 Run `make contract-check` to validate the [OpenAPI contract](api/openapi.yaml) and check the health probe responses against it. This check runs without PostgreSQL.
 
-GitHub Actions runs module tidiness, lint, and tests as separate jobs on pull requests and pushes to `main`. The test job checks readiness against a fresh PostgreSQL database. To reproduce that check locally, set `PENNYOS_TEST_DATABASE_URL` to a fresh, disposable PostgreSQL database and run `make integration-check`. It starts the API on `127.0.0.1:18080`, verifies that `/readyz` returns HTTP `503`, applies migrations, then checks for HTTP `200`.
+GitHub Actions runs module tidiness, lint, and tests as separate jobs on pull requests and pushes to `main`. The container image build starts after all three jobs pass. It uploads `pennyos-api-image.tar` for one day. Dependent jobs can download the artifact named by `needs.build.outputs.image_artifact` and use `docker load --input pennyos-api-image.tar` to restore the tag in `needs.build.outputs.image`.
+
+The test job checks readiness against a fresh PostgreSQL database. To reproduce that check locally, set `PENNYOS_TEST_DATABASE_URL` to a fresh, disposable PostgreSQL database and run `make integration-check`. It starts the API on `127.0.0.1:18080`, verifies that `/readyz` returns HTTP `503`, applies migrations, then checks for HTTP `200`.
 
 Run `make help` to list the Make targets and what they do.
 
