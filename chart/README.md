@@ -19,3 +19,21 @@ Run `migrate up` from the API image with `PENNYOS_DATABASE_URL` set for that dat
 helm upgrade --install api chart/ \
   --namespace pennyos-review --values pennyos-values.yaml --wait
 ```
+
+## Pin the image and configure Gateway API routing
+
+Set `image.digest` to pin the registry image. When set, it takes precedence over `image.tag`.
+
+The chart serves traffic through its internal Service by default. To expose the API through an existing Gateway, install the Gateway API CRDs and a compatible controller, then set `httpRoute.enabled: true` and configure `httpRoute.parentRefs`. Use `sectionName` to select a listener and `httpRoute.hostnames` to narrow which hostnames the route serves.
+
+The selected listener manages TLS. If the Gateway is in another namespace, its listener must allow routes from the release namespace through `allowedRoutes`.
+
+The [example values](examples/httproute-values.yaml) show digest pinning and attachment to an HTTPS listener. Replace the example image, digest, Gateway reference, and hostname before installing.
+
+```sh
+helm lint chart/ --strict
+helm lint chart/ --strict --values chart/examples/httproute-values.yaml
+helm template api chart/
+helm template api-review chart/ --namespace pennyos-review --values chart/examples/httproute-values.yaml
+helm package chart/
+```

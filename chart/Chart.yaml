@@ -2,4 +2,4 @@ apiVersion: v2
 name: pennyos-api
 description: Deploys the PennyOS API
 type: application
-version: 0.1.0
+version: 0.2.0

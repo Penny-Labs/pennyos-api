@@ -3,12 +3,18 @@ replicaCount: 1
 image:
   repository: pennyos-api
   tag: local
+  digest: ""
 imagePullSecrets: []
 
 resources: {}
 
 service:
   port: 8080
+
+httpRoute:
+  enabled: false
+  parentRefs: []
+  hostnames: []
 
 database:
   existingSecret:
