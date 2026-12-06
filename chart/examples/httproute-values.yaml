@@ -1,6 +1,27 @@
+replicaCount: 2
+
 image:
   repository: registry.example.com/pennyos-api
   digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+imagePullSecrets:
+  - name: registry-credentials
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+
+readinessProbe:
+  periodSeconds: 5
+
+service:
+  port: 80
+
+database:
+  existingSecret:
+    name: pennyos-postgres
+    key: database-url
 
 httpRoute:
   enabled: true

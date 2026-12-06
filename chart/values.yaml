@@ -8,6 +8,17 @@ imagePullSecrets: []
 
 resources: {}
 
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: http
+  timeoutSeconds: 3
+
 service:
   port: 8080
 

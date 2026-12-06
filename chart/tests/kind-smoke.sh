@@ -65,8 +65,59 @@ expect_probe() {
   printf '%s returned %s %s\n' "$step" "$status" "$body"
 }
 
+forward_api_pod() {
+  local release=$1
+  kubectl wait --for=create pod -l "app.kubernetes.io/instance=$release" --timeout=60s
+  api_pod=$(kubectl get pod -l "app.kubernetes.io/instance=$release" -o name)
+  kubectl wait "$api_pod" --for='jsonpath={.status.phase}=Running' --timeout=120s
+  start_forward "$api_pod" 8080 "$namespace" "$work_dir/$release.forward.log"
+  api_url="http://$forward_address"
+  wait_for_http "$api_url/healthz"
+}
+
+create_database_secret() {
+  kubectl create secret generic "$1" \
+    --from-literal="PENNYOS_DATABASE_URL=postgres://pennyos:pennyos_kind@postgres:5432/$2?sslmode=disable"
+}
+
+run_migration() {
+  local job=$1 secret=$2 condition=$3
+  kubectl apply -f - <<YAML
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: $job
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: $image
+          imagePullPolicy: Never
+          args: ["migrate", "up"]
+          env:
+            - name: PENNYOS_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: $secret
+                  key: PENNYOS_DATABASE_URL
+YAML
+  if ! kubectl wait "job/$job" --for="condition=$condition" --timeout=90s; then
+    kubectl logs "job/$job" || true
+    return 1
+  fi
+}
+
+query_postgres() {
+  local database=$1
+  shift
+  kubectl exec postgres -- psql -XAt -v ON_ERROR_STOP=1 -U pennyos -d "$database" "$@"
+}
+
 read_fixture() {
-  kubectl exec postgres -- psql -XAt -v ON_ERROR_STOP=1 -U pennyos -d pennyos \
+  query_postgres pennyos \
     -c 'SELECT id, marker FROM pennyos.kind_lifecycle_fixture WHERE id = 1;' \
     -c 'SELECT version, dirty FROM public.pennyos_schema_migrations;'
 }
@@ -97,8 +148,7 @@ kubectl config set-context --current --namespace="$namespace"
 kubectl run postgres --image=postgres:18.7 --port=5432 \
   --env=POSTGRES_DB=pennyos --env=POSTGRES_USER=pennyos --env=POSTGRES_PASSWORD=pennyos_kind
 kubectl expose pod postgres --port=5432
-kubectl create secret generic pennyos-postgres \
-  --from-literal='PENNYOS_DATABASE_URL=postgres://pennyos:pennyos_kind@postgres:5432/pennyos?sslmode=disable'
+create_database_secret pennyos-postgres pennyos
 
 helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 \
   --namespace envoy-gateway-system --create-namespace
@@ -117,42 +167,12 @@ helm install api chart/ \
   --set "image.tag=$cluster,database.existingSecret.name=pennyos-postgres" \
   --set 'httpRoute.enabled=true,httpRoute.parentRefs[0].name=pennyos-smoke,httpRoute.parentRefs[0].sectionName=http' \
   --set 'httpRoute.hostnames[0]=api.pennyos.test'
-kubectl wait --for=create pod -l app.kubernetes.io/instance=api --timeout=60s
-api_pod=$(kubectl get pod -l app.kubernetes.io/instance=api -o name)
-kubectl wait "$api_pod" --for='jsonpath={.status.phase}=Running' --timeout=120s
+forward_api_pod api
 restart_count=$(kubectl get "$api_pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')
-start_forward "$api_pod" 8080 "$namespace" "$work_dir/api.forward.log"
-api_url="http://$forward_address"
-wait_for_http "$api_url/healthz"
 expect_probe 'Liveness before migration' 200 OK "$api_url/healthz"
 expect_probe 'Readiness before migration' 503 'NOT READY' "$api_url/readyz"
 
-kubectl apply -f - <<YAML
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: pennyos-migrate
-spec:
-  backoffLimit: 0
-  template:
-    spec:
-      restartPolicy: Never
-      containers:
-        - name: migrate
-          image: $image
-          imagePullPolicy: Never
-          args: ["migrate", "up"]
-          env:
-            - name: PENNYOS_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: pennyos-postgres
-                  key: PENNYOS_DATABASE_URL
-YAML
-if ! kubectl wait job/pennyos-migrate --for=condition=Complete --timeout=90s; then
-  kubectl logs job/pennyos-migrate || true
-  exit 1
-fi
+run_migration pennyos-migrate pennyos-postgres Complete
 kubectl wait "$api_pod" --for=condition=Ready --timeout=90s
 test "$(kubectl get "$api_pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')" = "$restart_count"
 expect_probe 'Readiness after migration' 200 OK "$api_url/readyz"
@@ -198,3 +218,42 @@ helm uninstall api --cascade foreground --wait --timeout=2m
 kubectl wait --for=delete deployment/pennyos-api service/pennyos-api httproute/pennyos-api --timeout=90s
 kubectl get pod/postgres service/postgres secret/pennyos-postgres -o name
 check_fixture Uninstall
+
+create_database_secret pennyos-failure pennyos_failure
+helm install recovery chart/ --set "image.tag=$cluster,database.existingSecret.name=pennyos-failure"
+forward_api_pod recovery
+expect_probe 'Liveness with unavailable database' 200 OK "$api_url/healthz"
+expect_probe 'Readiness with unavailable database' 503 'NOT READY' "$api_url/readyz"
+
+kubectl exec postgres -- createdb -U pennyos pennyos_failure
+query_postgres pennyos_failure \
+  -c 'CREATE TABLE public.kind_recovery_fixture (id integer PRIMARY KEY, marker text NOT NULL);' \
+  -c "INSERT INTO public.kind_recovery_fixture VALUES (1, 'restore-me');"
+kubectl exec postgres -- pg_dump -U pennyos --format=custom --dbname=pennyos_failure > "$work_dir/before-failure.dump"
+
+# The initial migration creates this schema. Pre-creating it forces a real SQL failure.
+query_postgres pennyos_failure -c 'CREATE SCHEMA pennyos;'
+run_migration pennyos-migrate-failure pennyos-failure Failed
+ledger_query='SELECT version, dirty FROM public.pennyos_schema_migrations;'
+failed_ledger=$(query_postgres pennyos_failure -c "$ledger_query")
+test "$failed_ledger" = '1|t'
+printf 'Failed migration ledger %s\n' "$failed_ledger"
+expect_probe 'Liveness after failed migration' 200 OK "$api_url/healthz"
+expect_probe 'Readiness after failed migration' 503 'NOT READY' "$api_url/readyz"
+
+kubectl exec postgres -- createdb -U pennyos pennyos_restored
+kubectl exec -i postgres -- pg_restore -U pennyos --exit-on-error --dbname=pennyos_restored < "$work_dir/before-failure.dump"
+create_database_secret pennyos-restored pennyos_restored
+run_migration pennyos-migrate-restored pennyos-restored Complete
+helm upgrade recovery chart/ --reuse-values --set database.existingSecret.name=pennyos-restored --wait --timeout=2m
+kubectl rollout status deployment/pennyos-recovery --timeout=2m
+start_forward deployment/pennyos-recovery 8080 "$namespace" "$work_dir/restored.forward.log"
+restored_url="http://$forward_address"
+wait_for_http "$restored_url/readyz"
+expect_probe 'Readiness after restore and migration' 200 OK "$restored_url/readyz"
+
+fixture_query='SELECT id, marker FROM public.kind_recovery_fixture WHERE id = 1;'
+restored_fixture=$(query_postgres pennyos_restored -c "$fixture_query")
+test "$restored_fixture" = '1|restore-me'
+test "$(query_postgres pennyos_failure -c "$fixture_query" -c "$ledger_query")" = "$restored_fixture"$'\n'"$failed_ledger"
+printf 'Restore preserved fixture %s and left the failed database intact\n' "$restored_fixture"

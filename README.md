@@ -1,5 +1,11 @@
 # PennyOS API
 
+## Foundation decisions
+
+PostgreSQL stores API data and tracks embedded SQL migrations. Run migrations explicitly before serving requests that depend on the schema. The API validates startup configuration and reports migration failures without including the database URL in the diagnostic.
+
+The current [HTTP contract](api/openapi.yaml) covers liveness and readiness. [Phase 1](https://github.com/Penny-Labs/pennyos-api/issues/3) defines identity and private-workspace isolation. Background job infrastructure can be chosen when the API has a durable workload. Personal is the default context, with independent opt-in for Household and Business.
+
 ## Run locally
 
 Install Go 1.26.1 or newer and Make. Use `curl` for the liveness check. The first build and test run need access to download Go modules.

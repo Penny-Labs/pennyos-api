@@ -1,4 +1,6 @@
 {{- $databaseSecret := .Values.database.existingSecret -}}
+{{- $livenessProbe := mergeOverwrite (dict "httpGet" (dict "path" "/healthz" "port" "http")) (.Values.livenessProbe | default dict) -}}
+{{- $readinessProbe := mergeOverwrite (dict "httpGet" (dict "path" "/readyz" "port" "http") "timeoutSeconds" 3) (.Values.readinessProbe | default dict) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -40,14 +42,9 @@ spec:
                   key: {{ required "database.existingSecret.key is required when a Secret name is set" $databaseSecret.key | quote }}
           {{- end }}
           livenessProbe:
-            httpGet:
-              path: /healthz
-              port: http
+            {{- toYaml $livenessProbe | nindent 12 }}
           readinessProbe:
-            httpGet:
-              path: /readyz
-              port: http
-            timeoutSeconds: 3
+            {{- toYaml $readinessProbe | nindent 12 }}
           {{- with .Values.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
