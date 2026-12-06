@@ -5,6 +5,7 @@ on:
     paths: ['chart/**']
   push:
     branches: [main]
+    tags: ['chart-v[0-9]+.[0-9]+.[0-9]+']
     paths: ['chart/**']
 
 permissions:
@@ -50,3 +51,83 @@ jobs:
           install_only: true
       - name: Run the chart smoke test in kind
         run: bash chart/tests/kind-smoke.sh
+
+  publish-chart:
+    if: startsWith(github.ref, 'refs/tags/chart-v')
+    needs: kind-smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: chart-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the chart release tag
+        shell: bash
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^chart-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            printf 'Expected a release tag in chart-vMAJOR.MINOR.PATCH format\n' >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            printf 'The release tag must point to a commit on main\n' >&2
+            exit 1
+          fi
+          printf 'CHART_VERSION=%s\n' "${GITHUB_REF_NAME#chart-v}" >> "$GITHUB_ENV"
+      - uses: azure/setup-helm@v5.0.1
+        with:
+          version: v4.3.2
+      - name: Sign in to GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          printf '%s\n' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Resolve the published API image
+        id: image
+        shell: bash
+        run: |
+          repository="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          image_version=$(ruby -ryaml -e 'puts YAML.load_file("chart/Chart.yaml").fetch("appVersion")')
+          image="$repository:$image_version"
+          if ! digest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))'); then
+            printf 'Could not resolve the digest of %s. Check that the API image is published and accessible.\n' "$image" >&2
+            exit 1
+          fi
+          printf 'repository=%s\nversion=%s\ndigest=%s\n' "$repository" "$image_version" "$digest" >> "$GITHUB_OUTPUT"
+      - name: Package the chart with the released image digest
+        shell: bash
+        env:
+          IMAGE_REPOSITORY: ${{ steps.image.outputs.repository }}
+          IMAGE_VERSION: ${{ steps.image.outputs.version }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          release_chart="$RUNNER_TEMP/release-chart"
+          mkdir -p "$release_chart" "$RUNNER_TEMP/release"
+          cp -R chart/. "$release_chart/"
+          ruby -ryaml - "$release_chart/values.yaml" "$IMAGE_REPOSITORY" "$IMAGE_VERSION" "$IMAGE_DIGEST" <<'RUBY'
+          path, repository, version, digest = ARGV
+          values = YAML.load_file(path)
+          values.fetch('image').merge!('repository' => repository, 'tag' => version, 'digest' => digest)
+          File.write(path, YAML.dump(values))
+          RUBY
+          helm lint "$release_chart" --strict
+          helm package "$release_chart" --version "$CHART_VERSION" --destination "$RUNNER_TEMP/release"
+          helm template api "$RUNNER_TEMP/release/pennyos-api-$CHART_VERSION.tgz" >/dev/null
+      - name: Publish the Helm chart
+        shell: bash
+        env:
+          IMAGE_REPOSITORY: ${{ steps.image.outputs.repository }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          registry="oci://ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/charts"
+          helm push "$RUNNER_TEMP/release/pennyos-api-$CHART_VERSION.tgz" "$registry"
+          printf '### Published Helm chart %s\n\n- Chart `%s/pennyos-api`\n- Image `%s@%s`\n' \
+            "$CHART_VERSION" "$registry" "$IMAGE_REPOSITORY" "$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"

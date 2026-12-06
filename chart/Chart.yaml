@@ -3,3 +3,6 @@ name: pennyos-api
 description: Deploys the PennyOS API
 type: application
 version: 0.2.0
+appVersion: "0.2.0"
+annotations:
+  org.opencontainers.image.source: https://github.com/Penny-Labs/pennyos-api

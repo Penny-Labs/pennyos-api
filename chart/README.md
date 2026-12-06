@@ -1,6 +1,6 @@
 # PennyOS API Helm chart
 
-The chart runs the API behind a `ClusterIP` Service. The default image `pennyos-api:local` matches `make docker-build`. Load that image into your local cluster or set `image.repository` and `image.tag` to an image your cluster can pull. Use `imagePullSecrets` for an authenticated registry.
+The chart runs the API behind a `ClusterIP` Service. The checkout defaults to `pennyos-api:local`, which matches `make docker-build`. Load that image into your local cluster or set `image.repository` and `image.tag` to an image your cluster can pull. Use `imagePullSecrets` for an authenticated registry.
 
 ## Build and package
 
@@ -80,6 +80,23 @@ helm uninstall api --namespace pennyos-review --wait
 ```
 
 Use the known-good revision from `helm history` for rollback. Uninstall removes the API resources. PostgreSQL and its existing Secret have a separate lifecycle and retain the data and migration ledger.
+
+## Published releases
+
+Push to `main` or tag a commit on `main` to publish a release.
+
+- A push to `main` publishes the tested Linux amd64 image as `ghcr.io/penny-labs/pennyos-api:latest` after API CI passes. The run must still match the tip of `main` when publication starts.
+- `vX.Y.Z` runs API CI and publishes the tested Linux amd64 image to `ghcr.io/penny-labs/pennyos-api` under the version and `sha-<commit>` tags.
+- `chart-vX.Y.Z` runs chart CI and publishes Helm chart version `X.Y.Z` to `oci://ghcr.io/penny-labs/charts/pennyos-api`. Set `appVersion` in `chart/Chart.yaml` to an existing API image version. The chart release pins that image by digest and can reuse it across chart versions.
+
+Authenticate to GHCR with package read access when the packages are private, and configure a pull Secret for the cluster. Use the image digest printed in the chart release summary for the migration Job before installing the chart.
+
+```sh
+helm upgrade --install api oci://ghcr.io/penny-labs/charts/pennyos-api \
+  --version 0.2.0 --namespace pennyos-review --values pennyos-values.yaml --wait
+```
+
+Retry a failed image publish job from the same workflow run while its tested image archive is available.
 
 ## Pin the image and configure Gateway API routing
 
