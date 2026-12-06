@@ -1,0 +1,52 @@
+name: Chart CI
+
+on:
+  pull_request:
+    paths: ['chart/**']
+  push:
+    branches: [main]
+    paths: ['chart/**']
+
+permissions:
+  contents: read
+
+jobs:
+  helm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@v5.0.1
+        with:
+          version: v4.3.2
+      - name: Lint the Helm chart
+        run: |
+          helm lint chart/ --strict
+          helm lint chart/ --strict --values chart/examples/httproute-values.yaml
+      - name: Render the Helm chart
+        run: |
+          helm template api chart/
+          helm template api-review chart/ --namespace pennyos-review --values chart/examples/httproute-values.yaml
+      - name: Package the Helm chart
+        run: helm package chart/ --destination "$RUNNER_TEMP"
+
+  kind-smoke:
+    needs: helm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@v5.0.1
+        with:
+          version: v4.3.2
+      - uses: helm/kind-action@v1.15.2
+        with:
+          version: v0.33.0
+          kubectl_version: v1.36.4
+          install_only: true
+      - name: Run the chart smoke test in kind
+        run: bash chart/tests/kind-smoke.sh

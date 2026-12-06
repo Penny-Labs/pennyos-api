@@ -38,27 +38,6 @@ jobs:
           version: v2.15.0
           args: --timeout=3m
 
-  helm:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - uses: azure/setup-helm@v5.0.1
-        with:
-          version: v4.3.2
-      - name: Lint the Helm chart
-        run: |
-          helm lint chart/ --strict
-          helm lint chart/ --strict --values chart/examples/httproute-values.yaml
-      - name: Render the Helm chart
-        run: |
-          helm template api chart/
-          helm template api-review chart/ --namespace pennyos-review --values chart/examples/httproute-values.yaml
-      - name: Package the Helm chart
-        run: helm package chart/ --destination "$RUNNER_TEMP"
-
   test:
     needs: [tidy, lint]
     runs-on: ubuntu-24.04

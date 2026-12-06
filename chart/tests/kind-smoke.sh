@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/pennyos-kind-XXXXXXXX")
+cluster=$(printf '%s' "${work_dir##*/}" | tr '[:upper:]' '[:lower:]')
+image="pennyos-api:$cluster"
+namespace=pennyos-smoke
+forward_pids=()
+export KUBECONFIG="$work_dir/kubeconfig"
+export KIND_EXPERIMENTAL_PROVIDER=docker
+
+cleanup() {
+  local result=$?
+  if (( result != 0 )); then
+    if [[ -s "$KUBECONFIG" ]]; then
+      kubectl --request-timeout=5s get pods -A -o wide || true
+      kubectl --request-timeout=5s -n "$namespace" get events --sort-by=.lastTimestamp || true
+    fi
+    for log in "$work_dir"/*.forward.log; do
+      if [[ -f "$log" ]]; then cat "$log"; fi
+    done
+  fi
+  if (( ${#forward_pids[@]} > 0 )); then
+    kill "${forward_pids[@]}" 2>/dev/null || true
+    wait "${forward_pids[@]}" 2>/dev/null || true
+  fi
+  kind delete cluster --name "$cluster" --kubeconfig "$KUBECONFIG" || result=1
+  docker image rm "$image" >/dev/null 2>&1 || true
+  rm -rf "$work_dir"
+  exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+start_forward() {
+  local target=$1 port=$2 target_namespace=$3 log=$4 attempt pid
+  kubectl -n "$target_namespace" port-forward --address=127.0.0.1 "$target" ":$port" > "$log" 2>&1 &
+  pid=$!
+  forward_pids+=("$pid")
+  for ((attempt = 0; attempt < 40; attempt++)); do
+    forward_address=$(sed -nE 's/^Forwarding from (127\.0\.0\.1:[0-9]+) -> [0-9]+$/\1/p' "$log")
+    if [[ -n "$forward_address" ]]; then return 0; fi
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    sleep 0.25
+  done
+  printf 'Port-forward did not start for %s\n' "$target" >&2
+  return 1
+}
+
+wait_for_http() {
+  curl --noproxy '*' --silent --show-error --fail --max-time 4 --output /dev/null \
+    --retry 15 --retry-delay 1 --retry-all-errors "$@"
+}
+
+expect_probe() {
+  local step=$1 status=$2 body=$3 response
+  shift 3
+  response=$(curl --noproxy '*' --silent --show-error --max-time 4 --write-out '\n%{http_code}' "$@")
+  if [[ "$response" != "$body"$'\n'"$status" ]]; then
+    printf '%s expected %s %s, received\n%s\n' "$step" "$status" "$body" "$response" >&2
+    return 1
+  fi
+  printf '%s returned %s %s\n' "$step" "$status" "$body"
+}
+
+read_fixture() {
+  kubectl exec postgres -- psql -XAt -v ON_ERROR_STOP=1 -U pennyos -d pennyos \
+    -c 'SELECT id, marker FROM pennyos.kind_lifecycle_fixture WHERE id = 1;' \
+    -c 'SELECT version, dirty FROM public.pennyos_schema_migrations;'
+}
+
+check_fixture() {
+  local step=$1 fixture
+  fixture=$(read_fixture)
+  printf '%s fixture row and migration ledger\n%s\n' "$step" "$fixture"
+  [[ "$fixture" == "$baseline_fixture" ]]
+}
+
+cpu_request() {
+  kubectl get deployment/pennyos-api -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}'
+}
+
+check_gateway() {
+  wait_for_http -H 'Host: api.pennyos.test' "$gateway_url/readyz"
+  expect_probe "$1 through Gateway" 200 OK -H 'Host: api.pennyos.test' "$gateway_url/readyz"
+}
+
+kind create cluster --name "$cluster" --kubeconfig "$KUBECONFIG" --wait 2m \
+  --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+make docker-build IMG="$image"
+kind load docker-image "$image" --name "$cluster"
+
+kubectl create namespace "$namespace"
+kubectl config set-context --current --namespace="$namespace"
+kubectl run postgres --image=postgres:18.7 --port=5432 \
+  --env=POSTGRES_DB=pennyos --env=POSTGRES_USER=pennyos --env=POSTGRES_PASSWORD=pennyos_kind
+kubectl expose pod postgres --port=5432
+kubectl create secret generic pennyos-postgres \
+  --from-literal='PENNYOS_DATABASE_URL=postgres://pennyos:pennyos_kind@postgres:5432/pennyos?sslmode=disable'
+
+helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 \
+  --namespace envoy-gateway-system --create-namespace
+kubectl -n envoy-gateway-system rollout status deployment/envoy-gateway --timeout=180s
+kubectl apply -f chart/tests/gateway.yaml
+kubectl wait pod/postgres --for=condition=Ready --timeout=120s
+kubectl exec postgres -- sh -ec '
+  for attempt in $(seq 30); do
+    pg_isready -h 127.0.0.1 -U pennyos -d pennyos && exit 0
+    sleep 1
+  done
+  exit 1
+'
+
+helm install api chart/ \
+  --set "image.tag=$cluster,database.existingSecret.name=pennyos-postgres" \
+  --set 'httpRoute.enabled=true,httpRoute.parentRefs[0].name=pennyos-smoke,httpRoute.parentRefs[0].sectionName=http' \
+  --set 'httpRoute.hostnames[0]=api.pennyos.test'
+kubectl wait --for=create pod -l app.kubernetes.io/instance=api --timeout=60s
+api_pod=$(kubectl get pod -l app.kubernetes.io/instance=api -o name)
+kubectl wait "$api_pod" --for='jsonpath={.status.phase}=Running' --timeout=120s
+restart_count=$(kubectl get "$api_pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')
+start_forward "$api_pod" 8080 "$namespace" "$work_dir/api.forward.log"
+api_url="http://$forward_address"
+wait_for_http "$api_url/healthz"
+expect_probe 'Liveness before migration' 200 OK "$api_url/healthz"
+expect_probe 'Readiness before migration' 503 'NOT READY' "$api_url/readyz"
+
+kubectl apply -f - <<YAML
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pennyos-migrate
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: $image
+          imagePullPolicy: Never
+          args: ["migrate", "up"]
+          env:
+            - name: PENNYOS_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: pennyos-postgres
+                  key: PENNYOS_DATABASE_URL
+YAML
+if ! kubectl wait job/pennyos-migrate --for=condition=Complete --timeout=90s; then
+  kubectl logs job/pennyos-migrate || true
+  exit 1
+fi
+kubectl wait "$api_pod" --for=condition=Ready --timeout=90s
+test "$(kubectl get "$api_pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')" = "$restart_count"
+expect_probe 'Readiness after migration' 200 OK "$api_url/readyz"
+
+kubectl wait gateway/pennyos-smoke --for=condition=Programmed --timeout=120s
+kubectl wait httproute/pennyos-api \
+  --for='jsonpath={.status.parents[0].conditions[?(@.type=="Accepted")].status}=True' --timeout=120s
+kubectl wait httproute/pennyos-api \
+  --for='jsonpath={.status.parents[0].conditions[?(@.type=="ResolvedRefs")].status}=True' --timeout=120s
+gateway_selector="gateway.envoyproxy.io/owning-gateway-namespace=$namespace,gateway.envoyproxy.io/owning-gateway-name=pennyos-smoke"
+gateway_service=$(kubectl -n envoy-gateway-system get service -l "$gateway_selector" -o jsonpath='{.items[0].metadata.name}')
+start_forward "service/$gateway_service" 80 envoy-gateway-system "$work_dir/gateway.forward.log"
+gateway_url="http://$forward_address"
+check_gateway 'Initial readiness'
+unmatched_status=$(curl --noproxy '*' --silent --show-error --max-time 4 --output /dev/null --write-out '%{http_code}' \
+  -H 'Host: other.pennyos.test' "$gateway_url/readyz")
+test "$unmatched_status" = 404
+printf 'Gateway returned %s for an unmatched hostname\n' "$unmatched_status"
+
+kubectl exec -i postgres -- psql -X -v ON_ERROR_STOP=1 -U pennyos -d pennyos <<'SQL'
+CREATE TABLE pennyos.kind_lifecycle_fixture (id integer PRIMARY KEY, marker text NOT NULL);
+INSERT INTO pennyos.kind_lifecycle_fixture VALUES (1, 'retain-me');
+SQL
+baseline_fixture=$(read_fixture)
+[[ "$baseline_fixture" == '1|retain-me'$'\n'*'|f' ]]
+initial_cpu=$(cpu_request)
+test "$initial_cpu" != 25m
+
+helm upgrade api chart/ --reuse-values --set resources.requests.cpu=25m --wait --timeout=2m
+kubectl rollout status deployment/pennyos-api --timeout=2m
+test "$(cpu_request)" = 25m
+check_gateway 'Readiness after upgrade'
+check_fixture Upgrade
+
+helm rollback api 1 --wait --timeout=2m
+kubectl rollout status deployment/pennyos-api --timeout=2m
+test "$(cpu_request)" = "$initial_cpu"
+check_gateway 'Readiness after rollback'
+check_fixture Rollback
+helm history api
+
+helm uninstall api --cascade foreground --wait --timeout=2m
+kubectl wait --for=delete deployment/pennyos-api service/pennyos-api httproute/pennyos-api --timeout=90s
+kubectl get pod/postgres service/postgres secret/pennyos-postgres -o name
+check_fixture Uninstall

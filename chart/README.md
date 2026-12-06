@@ -37,3 +37,13 @@ helm template api chart/
 helm template api-review chart/ --namespace pennyos-review --values chart/examples/httproute-values.yaml
 helm package chart/
 ```
+
+## Verify on a local Kubernetes cluster
+
+The chart CI workflow also runs a smoke test in kind. To run the same test from the repository root, use Docker, Make, Bash, curl, Helm `4.3.2`, kind `0.33.0`, and kubectl `1.36.4`.
+
+```sh
+bash chart/tests/kind-smoke.sh
+```
+
+The script builds the API image and creates a disposable cluster with a temporary kubeconfig. It checks that `/readyz` changes from `503` to `200` after migrations, routes traffic through Envoy Gateway, and verifies that a PostgreSQL fixture row survives Helm upgrade, rollback, and uninstall. It deletes the test cluster and its database on exit.
