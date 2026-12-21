@@ -19,7 +19,7 @@ const sessionCookie = "pennyos_session"
 type endpoint func(http.ResponseWriter, *http.Request) error
 type signedEndpoint func(http.ResponseWriter, *http.Request, principal) error
 
-func (s *Service) Handler() http.Handler {
+func (s *Service) Handler() *chi.Mux {
 	router := chi.NewRouter()
 	router.Use(s.csrf.Handler)
 	router.Use(func(next http.Handler) http.Handler {
@@ -68,12 +68,13 @@ func (s *Service) Handler() http.Handler {
 func serveEndpoint(run endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := run(w, r); err != nil {
-			writeError(w, err)
+			WriteError(w, err)
 		}
 	}
 }
 
-func writeError(w http.ResponseWriter, err error) {
+// WriteError returns the public authentication failure or a generic service error.
+func WriteError(w http.ResponseWriter, err error) {
 	status, code := http.StatusServiceUnavailable, "unavailable"
 	switch {
 	case errors.Is(err, errConflict):
@@ -133,19 +134,37 @@ func (s *Service) rate(run endpoint) http.HandlerFunc {
 	})
 }
 
+func (s *Service) requestPrincipal(r *http.Request) (principal, error) {
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return principal{}, errUnauthorized
+	}
+	p, err := s.authenticate(r.Context(), cookie.Value)
+	p.workspaceID = chi.URLParam(r, "workspaceId")
+	return p, err
+}
+
 func (s *Service) protected(run signedEndpoint) endpoint {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		cookie, err := r.Cookie(sessionCookie)
-		if err != nil {
-			return errUnauthorized
-		}
-		p, err := s.authenticate(r.Context(), cookie.Value)
+		p, err := s.requestPrincipal(r)
 		if err != nil {
 			return err
 		}
-		p.workspaceID = chi.URLParam(r, "workspaceId")
 		return run(w, r, p)
 	}
+}
+
+// WithinWorkspace authenticates the session and binds one explicit workspace
+// to the transaction. Callers must publish results only after it commits.
+func (s *Service) WithinWorkspace(r *http.Request, run func(pgx.Tx, string) error) error {
+	p, err := s.requestPrincipal(r)
+	if err != nil {
+		return err
+	}
+	if p.workspaceID == "" {
+		return errForbidden
+	}
+	return s.inWorkspace(r.Context(), p, false, run)
 }
 
 func (s *Service) signed(run signedEndpoint) http.HandlerFunc {

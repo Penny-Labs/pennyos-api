@@ -46,4 +46,4 @@ PENNYOS_DATABASE_URL="$PENNYOS_TEST_DATABASE_URL" bin/pennyos-api migrate up
 expect_readiness 200 OK
 
 # Run the authorization suite with the same role split as the running API.
-go test -count=1 -run TestLocalIdentityAndWorkspaceIsolation ./internal/identity
+go test -count=1 ./internal/identity ./internal/finance

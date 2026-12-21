@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/penny-labs/pennyos-api/internal/config"
 	"github.com/penny-labs/pennyos-api/internal/database"
+	"github.com/penny-labs/pennyos-api/internal/finance"
 	"github.com/penny-labs/pennyos-api/internal/identity"
 	"github.com/penny-labs/pennyos-api/internal/server"
 	"github.com/spf13/cobra"
@@ -137,7 +138,9 @@ func serve(parent context.Context, cfg config.Config, logger logr.Logger) error 
 			if err != nil {
 				return err
 			}
-			api = service.Handler()
+			router := service.Handler()
+			finance.Register(router, service)
+			api = router
 			checkReady = func(ctx context.Context) error {
 				return database.CheckReady(ctx, pool)
 			}

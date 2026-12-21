@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: PennyOS API
   version: 0.2.0
-  description: Local identity, private workspaces, and read-only fixture connections.
+  description: Local identity, private workspaces and canonical financial records.
 paths:
   /healthz:
     get:
@@ -718,6 +718,160 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"
+  /v1/workspaces/{workspaceId}/finance/accounts:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: listAccounts
+      summary: List canonical accounts with their authoritative values
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Account" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createAccount
+      summary: Add one canonical account and an optional initial valuation
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewAccount" }
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountDetail" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+    get:
+      operationId: getAccount
+      summary: Read source mappings and all dated statements
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountDetail" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: editAccount
+      summary: Edit account ownership, inclusion and valuation method
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountInput" }
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordID" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/sources:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: addSource
+      summary: Propose an unconfirmed match to an account
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SourceInput" }
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountDetail" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/sources/{sourceId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+      - $ref: "#/components/parameters/SourceID"
+    put:
+      operationId: verifySource
+      summary: Confirm a match and transfer selected field authorities
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VerifySource" }
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountDetail" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/valuations:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: addValuation
+      summary: Append a balance or valuation observation
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ValuationInput" }
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountDetail" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/positions:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: addPositions
+      summary: Append a complete position statement
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PositionInput" }
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountDetail" }
+        default: { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     session:
@@ -725,6 +879,25 @@ components:
       in: cookie
       name: pennyos_session
   parameters:
+    Mode:
+      name: mode
+      in: query
+      schema: { type: string, enum: [actual, fixture], default: actual }
+    Views:
+      name: views
+      in: query
+      description: Comma-separated selected contexts. Defaults to Personal.
+      schema: { type: string, default: personal }
+    AccountID:
+      name: accountId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    SourceID:
+      name: sourceId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     WorkspaceID:
       name: workspaceId
       in: path
@@ -751,6 +924,134 @@ components:
         type: "string"
         format: "uuid"
   schemas:
+    RecordID:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+    Cash:
+      type: [string, "null"]
+      description: Decimal units with up to two fractional digits. Null means unknown.
+      pattern: '^-?[0-9]+(\.[0-9]{1,2})?$'
+    SourceInput:
+      type: object
+      required: [label, reference]
+      properties:
+        label: { type: string, minLength: 1, maxLength: 80 }
+        reference: { type: string, minLength: 1, maxLength: 120 }
+    VerifySource:
+      type: object
+      required: [verified, fields]
+      properties:
+        verified: { type: boolean, const: true }
+        fields:
+          type: array
+          items: { type: string, enum: [balance, holdings, basis, activity] }
+    Source:
+      allOf:
+        - $ref: "#/components/schemas/SourceInput"
+        - $ref: "#/components/schemas/RecordID"
+        - type: object
+          required: [verified, fields]
+          properties:
+            verified: { type: boolean }
+            fields: { type: array, items: { type: string } }
+    AccountInput:
+      type: object
+      required: [name, kind, currency, owner, included, method]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kind: { type: string, enum: [bank, card, loan, brokerage, retirement, hsa, asset, property, liability, ownership] }
+        currency: { type: string, enum: [USD, CAD, EUR, GBP, AUD, CHF] }
+        owner: { type: string, enum: [personal, joint, household, business] }
+        businessId: { type: string, format: uuid }
+        included: { type: boolean }
+        embeddedIn: { type: string, format: uuid, description: Asset whose reported equity already reflects this debt }
+        method: { type: string, enum: [reported, components] }
+    OpeningValue:
+      type: object
+      required: [date, amount]
+      properties:
+        date: { type: string, format: date }
+        amount: { $ref: "#/components/schemas/Cash" }
+    NewAccount:
+      allOf:
+        - $ref: "#/components/schemas/AccountInput"
+        - type: object
+          properties:
+            opening: { $ref: "#/components/schemas/OpeningValue" }
+    ValuationInput:
+      allOf:
+        - $ref: "#/components/schemas/OpeningValue"
+        - type: object
+          required: [sourceId]
+          properties:
+            sourceId: { type: string, format: uuid }
+    Observed:
+      type: object
+      required: [observedAt]
+      properties:
+        observedAt: { type: string, format: date-time }
+    Position:
+      type: object
+      required: [symbol, quantity, value, basis]
+      properties:
+        symbol: { type: string, minLength: 1, maxLength: 32 }
+        quantity: { type: string, pattern: '^[0-9]{1,16}(\.[0-9]{1,8})?$' }
+        value: { $ref: "#/components/schemas/Cash" }
+        basis: { $ref: "#/components/schemas/Cash" }
+    PositionInput:
+      type: object
+      required: [sourceId, date, positions]
+      properties:
+        sourceId: { type: string, format: uuid }
+        date: { type: string, format: date }
+        positions:
+          type: array
+          maxItems: 500
+          items: { $ref: "#/components/schemas/Position" }
+    Account:
+      allOf:
+        - $ref: "#/components/schemas/AccountInput"
+        - $ref: "#/components/schemas/RecordID"
+        - type: object
+          required: [mode, capabilities, sources, balance, effective, valueSource, stale, positions, positionsDate]
+          properties:
+            mode: { type: string, enum: [actual, fixture] }
+            capabilities:
+              type: object
+              required: [debt, holdings, activity]
+              properties:
+                debt: { type: boolean }
+                holdings: { type: boolean }
+                activity: { type: boolean }
+            sources: { type: array, items: { $ref: "#/components/schemas/Source" } }
+            balance: { $ref: "#/components/schemas/Cash" }
+            effective: { type: string, description: Date or empty when no valuation exists }
+            valueSource: { type: string, format: uuid }
+            stale: { type: boolean }
+            positions:
+              type: [array, "null"]
+              items: { $ref: "#/components/schemas/Position" }
+            positionsDate: { type: string }
+    AccountDetail:
+      allOf:
+        - $ref: "#/components/schemas/Account"
+        - type: object
+          required: [valuations, statements]
+          properties:
+            valuations:
+              type: array
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/ValuationInput"
+                  - $ref: "#/components/schemas/Observed"
+            statements:
+              type: array
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/PositionInput"
+                  - $ref: "#/components/schemas/Observed"
     Error:
       type: "object"
       additionalProperties: false

@@ -1,0 +1,140 @@
+// Package finance owns manual and imported financial records. All operations
+// run under the authenticated workspace transaction, including direct-ID reads.
+package finance
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/penny-labs/pennyos-api/internal/identity"
+)
+
+type scope struct {
+	ctx                    context.Context
+	tx                     pgx.Tx
+	workspace, mode, today string
+	household, business    bool
+	query                  url.Values
+}
+
+type operation func(*scope, *http.Request) (any, error)
+
+type problem struct {
+	status int
+	code   string
+}
+
+func (p *problem) Error() string { return p.code }
+func invalid(code string) error  { return &problem{http.StatusBadRequest, code} }
+
+var (
+	missing  = &problem{http.StatusNotFound, "not_found"}
+	disabled = &problem{http.StatusForbidden, "context_disabled"}
+	conflict = &problem{http.StatusConflict, "conflict"}
+)
+
+func Register(router chi.Router, access *identity.Service) {
+	router.Route("/workspaces/{workspaceId}/finance", func(r chi.Router) {
+		handle := func(method, path string, status int, fn operation) {
+			r.Method(method, path, handler(access, status, fn))
+		}
+		handle("GET", "/accounts", 200, listAccounts)
+		handle("POST", "/accounts", 201, createAccount)
+		handle("GET", "/accounts/{accountId}", 200, getAccount)
+		handle("PUT", "/accounts/{accountId}", 200, editAccount)
+		handle("POST", "/accounts/{accountId}/sources", 201, addSource)
+		handle("PUT", "/accounts/{accountId}/sources/{sourceId}", 200, verifySource)
+		handle("POST", "/accounts/{accountId}/valuations", 201, addValuation)
+		handle("POST", "/accounts/{accountId}/positions", 201, addPositions)
+	})
+}
+
+func handler(access *identity.Service, status int, fn operation) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// Bound the request before opening a write transaction.
+		if r.Method != http.MethodGet {
+			media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || media != "application/json" {
+				writeError(w, invalid("invalid_request"))
+				return
+			}
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+			if err != nil {
+				writeError(w, &problem{http.StatusRequestEntityTooLarge, "request_too_large"})
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		var result any
+		err := access.WithinWorkspace(r, func(tx pgx.Tx, id string) error {
+			s := &scope{ctx: r.Context(), tx: tx, workspace: id, query: r.URL.Query(), today: time.Now().UTC().Format(time.DateOnly)}
+			s.mode = s.query.Get("mode")
+			if s.mode == "" {
+				s.mode = "actual"
+			}
+			if s.mode != "actual" && s.mode != "fixture" {
+				return invalid("invalid_mode")
+			}
+			// Serialize writes per workspace. Read locks keep feature choices,
+			// mappings and statement sets consistent for the whole response.
+			lock := " FOR SHARE"
+			if r.Method != http.MethodGet {
+				lock = " FOR UPDATE"
+			}
+			err := tx.QueryRow(s.ctx, `SELECT household,business FROM pennyos.workspaces WHERE id=$1::uuid`+lock, id).Scan(&s.household, &s.business)
+			if err != nil {
+				return err
+			}
+			if err = s.validateSelection(); err != nil {
+				return err
+			}
+			result, err = fn(s, r)
+			return err
+		})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(result)
+	}
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	var p *problem
+	var constraint *pgconn.PgError
+	switch {
+	case errors.As(err, &p):
+	case errors.Is(err, pgx.ErrNoRows):
+		p = missing
+	case errors.As(err, &constraint) && constraint.Code == "23505":
+		p = conflict
+	default:
+		identity.WriteError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(p.status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"code": p.code})
+}
+
+func read[T any](r *http.Request) (T, error) {
+	var input T
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&input) != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+		return input, invalid("invalid_request")
+	}
+	return input, nil
+}

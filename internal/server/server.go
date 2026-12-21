@@ -36,6 +36,8 @@ func New(addr string, logger logr.Logger, checkReady func(context.Context) error
 			Addr:              addr,
 			Handler:           router,
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			IdleTimeout:       90 * time.Second,
 		},
 		logger: logger.WithName("http").WithValues("addr", addr),
 	}
