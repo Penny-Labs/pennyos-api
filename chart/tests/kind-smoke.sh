@@ -77,6 +77,9 @@ forward_api_pod() {
 
 create_database_secret() {
   kubectl create secret generic "$1" \
+    --from-literal="PENNYOS_DATABASE_URL=postgres://pennyos_runtime:pennyos_runtime_kind@postgres:5432/$2?sslmode=disable" \
+    --from-literal="PENNYOS_SECRET_KEY=0303030303030303030303030303030303030303030303030303030303030303"
+  kubectl create secret generic "$1-migrate" \
     --from-literal="PENNYOS_DATABASE_URL=postgres://pennyos:pennyos_kind@postgres:5432/$2?sslmode=disable"
 }
 
@@ -101,7 +104,7 @@ spec:
             - name: PENNYOS_DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: $secret
+                  name: $secret-migrate
                   key: PENNYOS_DATABASE_URL
 YAML
   if ! kubectl wait "job/$job" --for="condition=$condition" --timeout=90s; then
@@ -163,8 +166,10 @@ kubectl exec postgres -- sh -ec '
   exit 1
 '
 
+query_postgres pennyos -c "CREATE ROLE pennyos_runtime LOGIN PASSWORD 'pennyos_runtime_kind';"
+
 helm install api chart/ \
-  --set "image.tag=$cluster,database.existingSecret.name=pennyos-postgres" \
+  --set "image.tag=$cluster,database.existingSecret.name=pennyos-postgres,auth.existingSecret.name=pennyos-postgres" \
   --set 'httpRoute.enabled=true,httpRoute.parentRefs[0].name=pennyos-smoke,httpRoute.parentRefs[0].sectionName=http' \
   --set 'httpRoute.hostnames[0]=api.pennyos.test'
 forward_api_pod api
@@ -197,7 +202,21 @@ CREATE TABLE pennyos.kind_lifecycle_fixture (id integer PRIMARY KEY, marker text
 INSERT INTO pennyos.kind_lifecycle_fixture VALUES (1, 'retain-me');
 SQL
 baseline_fixture=$(read_fixture)
-[[ "$baseline_fixture" == '1|retain-me'$'\n'*'|f' ]]
+[[ "$baseline_fixture" == '1|retain-me'$'\n''2|f' ]]
+
+# Seed the Phase 0 schema and ledger before running the approved upgrade path.
+kubectl exec postgres -- createdb -U pennyos pennyos_phase0
+kubectl exec -i postgres -- psql -X -v ON_ERROR_STOP=1 -U pennyos -d pennyos_phase0 <<'SQL'
+CREATE SCHEMA pennyos;
+CREATE TABLE public.pennyos_schema_migrations (version bigint PRIMARY KEY, dirty boolean NOT NULL);
+INSERT INTO public.pennyos_schema_migrations VALUES (1, false);
+CREATE TABLE pennyos.upgrade_fixture (marker text PRIMARY KEY);
+INSERT INTO pennyos.upgrade_fixture VALUES ('phase-0-retained');
+SQL
+create_database_secret pennyos-upgrade pennyos_phase0
+run_migration pennyos-migrate-upgrade pennyos-upgrade Complete
+test "$(query_postgres pennyos_phase0 -c 'SELECT version, dirty FROM public.pennyos_schema_migrations;')" = '2|f'
+test "$(query_postgres pennyos_phase0 -c 'SELECT marker FROM pennyos.upgrade_fixture;')" = 'phase-0-retained'
 initial_cpu=$(cpu_request)
 test "$initial_cpu" != 25m
 
@@ -220,7 +239,7 @@ kubectl get pod/postgres service/postgres secret/pennyos-postgres -o name
 check_fixture Uninstall
 
 create_database_secret pennyos-failure pennyos_failure
-helm install recovery chart/ --set "image.tag=$cluster,database.existingSecret.name=pennyos-failure"
+helm install recovery chart/ --set "image.tag=$cluster,database.existingSecret.name=pennyos-failure,auth.existingSecret.name=pennyos-failure"
 forward_api_pod recovery
 expect_probe 'Liveness with unavailable database' 200 OK "$api_url/healthz"
 expect_probe 'Readiness with unavailable database' 503 'NOT READY' "$api_url/readyz"
@@ -245,7 +264,7 @@ kubectl exec postgres -- createdb -U pennyos pennyos_restored
 kubectl exec -i postgres -- pg_restore -U pennyos --exit-on-error --dbname=pennyos_restored < "$work_dir/before-failure.dump"
 create_database_secret pennyos-restored pennyos_restored
 run_migration pennyos-migrate-restored pennyos-restored Complete
-helm upgrade recovery chart/ --reuse-values --set database.existingSecret.name=pennyos-restored --wait --timeout=2m
+helm upgrade recovery chart/ --reuse-values --set database.existingSecret.name=pennyos-restored,auth.existingSecret.name=pennyos-restored --wait --timeout=2m
 kubectl rollout status deployment/pennyos-recovery --timeout=2m
 start_forward deployment/pennyos-recovery 8080 "$namespace" "$work_dir/restored.forward.log"
 restored_url="http://$forward_address"

@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -26,10 +27,21 @@ var _ = Describe("API container", func() {
 	It("becomes ready after applying PostgreSQL migrations", func(ctx SpecContext) {
 		image := requireEnv("PENNYOS_E2E_IMAGE")
 		network := requireEnv("PENNYOS_E2E_NETWORK")
-		GinkgoT().Setenv("PENNYOS_DATABASE_URL", requireEnv("PENNYOS_TEST_DATABASE_URL"))
+		adminURL := requireEnv("PENNYOS_TEST_DATABASE_URL")
+		runtimeURL, err := url.Parse(adminURL)
+		Expect(err).NotTo(HaveOccurred())
+		runtimePassword := os.Getenv("PENNYOS_TEST_RUNTIME_PASSWORD")
+		if runtimePassword == "" {
+			runtimePassword = "pennyos_runtime_e2e"
+		}
+		runtimeURL.User = url.UserPassword("pennyos_runtime", runtimePassword)
+		GinkgoT().Setenv("PENNYOS_DATABASE_URL", adminURL)
+		runDockerWithInput(ctx, strings.NewReader(runtimePassword+"\n"), "run", "--rm", "-i", "--pull=never", "--network", network,
+			"--env", "PENNYOS_DATABASE_URL", image, "migrate", "provision-runtime")
 
 		container := runDocker(ctx, "run", "--detach", "--pull=never", "--network", network,
-			"--publish", "127.0.0.1::8080", "--env", "PENNYOS_DATABASE_URL", image, "serve")
+			"--publish", "127.0.0.1::8080", "--env", "PENNYOS_DATABASE_URL="+runtimeURL.String(),
+			"--env", "PENNYOS_SECRET_KEY="+strings.Repeat("03", 32), image, "serve")
 		DeferCleanup(func(ctx SpecContext) {
 			if CurrentSpecReport().Failed() {
 				logs, _ := exec.CommandContext(ctx, "docker", "logs", container).CombinedOutput()
@@ -78,8 +90,14 @@ func requireEnv(name string) string {
 
 func runDocker(ctx context.Context, args ...string) string {
 	GinkgoHelper()
+	return runDockerWithInput(ctx, nil, args...)
+}
+
+func runDockerWithInput(ctx context.Context, input io.Reader, args ...string) string {
+	GinkgoHelper()
 	var stderr bytes.Buffer
 	command := exec.CommandContext(ctx, "docker", args...)
+	command.Stdin = input
 	command.Stderr = &stderr
 	output, err := command.Output()
 	Expect(err).NotTo(HaveOccurred(), "docker %s\n%s%s", args[0], output, stderr.String())

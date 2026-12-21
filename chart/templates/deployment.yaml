@@ -1,4 +1,6 @@
 {{- $databaseSecret := .Values.database.existingSecret -}}
+{{- $auth := .Values.auth | default dict -}}
+{{- $authSecret := $auth.existingSecret | default dict -}}
 {{- $livenessProbe := mergeOverwrite (dict "httpGet" (dict "path" "/healthz" "port" "http")) (.Values.livenessProbe | default dict) -}}
 {{- $readinessProbe := mergeOverwrite (dict "httpGet" (dict "path" "/readyz" "port" "http") "timeoutSeconds" 3) (.Values.readinessProbe | default dict) -}}
 apiVersion: apps/v1
@@ -33,13 +35,22 @@ spec:
           ports:
             - name: http
               containerPort: 8080
-          {{- if $databaseSecret.name }}
           env:
+            - name: PENNYOS_AUTH_ORIGIN
+              value: {{ $auth.origin | default "http://localhost:8080" | quote }}
+          {{- if $databaseSecret.name }}
             - name: PENNYOS_DATABASE_URL
               valueFrom:
                 secretKeyRef:
                   name: {{ $databaseSecret.name | quote }}
                   key: {{ required "database.existingSecret.key is required when a Secret name is set" $databaseSecret.key | quote }}
+          {{- end }}
+          {{- if $authSecret.name }}
+            - name: PENNYOS_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $authSecret.name | quote }}
+                  key: {{ required "auth.existingSecret.key is required when a Secret name is set" $authSecret.key | quote }}
           {{- end }}
           livenessProbe:
             {{- toYaml $livenessProbe | nindent 12 }}

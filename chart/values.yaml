@@ -26,6 +26,11 @@ httpRoute:
   enabled: false
   parentRefs: []
   hostnames: []
+auth:
+  origin: http://localhost:8080
+  existingSecret:
+    name: ""
+    key: PENNYOS_SECRET_KEY
 
 database:
   existingSecret:

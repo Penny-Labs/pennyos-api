@@ -71,6 +71,8 @@ jobs:
       - name: Verify readiness before and after migration
         env:
           PENNYOS_TEST_DATABASE_URL: postgres://pennyos:pennyos_ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/pennyos?sslmode=disable
+          PENNYOS_TEST_RUNTIME_DATABASE_URL: postgres://pennyos_runtime:pennyos_runtime_ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/pennyos?sslmode=disable
+          PENNYOS_TEST_RUNTIME_PASSWORD: pennyos_runtime_ci
         run: make integration-check
 
   build:

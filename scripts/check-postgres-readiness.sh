@@ -2,7 +2,12 @@
 set -eu
 
 : "${PENNYOS_TEST_DATABASE_URL:?Set PENNYOS_TEST_DATABASE_URL to a fresh disposable PostgreSQL database}"
-export PENNYOS_DATABASE_URL="$PENNYOS_TEST_DATABASE_URL"
+: "${PENNYOS_TEST_RUNTIME_DATABASE_URL:?Set PENNYOS_TEST_RUNTIME_DATABASE_URL to the disposable runtime login URL}"
+: "${PENNYOS_TEST_RUNTIME_PASSWORD:?Set PENNYOS_TEST_RUNTIME_PASSWORD to the disposable runtime password}"
+printf '%s\n' "$PENNYOS_TEST_RUNTIME_PASSWORD" |
+    PENNYOS_DATABASE_URL="$PENNYOS_TEST_DATABASE_URL" bin/pennyos-api migrate provision-runtime
+export PENNYOS_DATABASE_URL="$PENNYOS_TEST_RUNTIME_DATABASE_URL"
+export PENNYOS_SECRET_KEY=0303030303030303030303030303030303030303030303030303030303030303
 export PENNYOS_HTTP_ADDR=127.0.0.1:18080
 base_url="http://$PENNYOS_HTTP_ADDR"
 
@@ -37,5 +42,8 @@ if ! curl --noproxy '*' --silent --fail --max-time 2 \
     exit 1
 fi
 expect_readiness 503 'NOT READY'
-bin/pennyos-api migrate up
+PENNYOS_DATABASE_URL="$PENNYOS_TEST_DATABASE_URL" bin/pennyos-api migrate up
 expect_readiness 200 OK
+
+# Run the authorization suite with the same role split as the running API.
+go test -count=1 -run TestLocalIdentityAndWorkspaceIsolation ./internal/identity

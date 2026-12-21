@@ -13,24 +13,34 @@ Set Kubernetes probe options through `livenessProbe` and `readinessProbe`. The d
 
 ## Configure PostgreSQL and install
 
-Provision PostgreSQL outside the API release. It must be reachable from the cluster, and the migration user needs permission to create the API schema and ledger. Use a Secret in the release namespace whose key contains the PostgreSQL URL. For a local deployment, create the namespace if needed and read the URL from a protected file containing only the URL, with no trailing newline.
+Provision PostgreSQL outside the API release. The migration user owns the schema and ledger. Before the first Phase 1 migration, run `pennyos-api migrate provision-runtime` with the database owner URL and the password for `pennyos_runtime` on standard input.
+
+Create separate Secrets from protected files with no trailing newline. The API pod reads the runtime URL and encryption key. The migration Job reads the owner URL.
 
 ```sh
 kubectl create namespace pennyos-review
-kubectl -n pennyos-review create secret generic pennyos-postgres \
-  --from-file=database-url=/path/to/protected/database-url
+kubectl -n pennyos-review create secret generic pennyos-runtime \
+  --from-file=database-url=/path/to/protected/runtime-url \
+  --from-file=auth-key=/path/to/protected/auth-key
+kubectl -n pennyos-review create secret generic pennyos-migrator \
+  --from-file=database-url=/path/to/protected/migration-url
 ```
 
-Save the Secret reference in `pennyos-values.yaml`.
+Save the runtime Secret references and browser origin in `pennyos-values.yaml`. Generate the key once with `openssl rand -hex 32` and keep it with the database backup.
 
 ```yaml
 database:
   existingSecret:
-    name: pennyos-postgres
+    name: pennyos-runtime
     key: database-url
+auth:
+  origin: https://pennyos.example.test
+  existingSecret:
+    name: pennyos-runtime
+    key: auth-key
 ```
 
-Use the same image and database Secret for the migration Job and API deployment. Update the Job image below if your chart values select a different tag or digest. For a private registry, set the Job pod's `imagePullSecrets` to the same pull Secret used by the API.
+Use the same image for the migration Job and API deployment. Update the Job image below if your chart values select a different tag or digest. For a private registry, set the Job pod's `imagePullSecrets` to the same pull Secret used by the API.
 
 ```sh
 migration_job=$(kubectl -n pennyos-review create -f - -o name <<'YAML'
@@ -52,7 +62,7 @@ spec:
             - name: PENNYOS_DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: pennyos-postgres
+                  name: pennyos-migrator
                   key: database-url
 YAML
 )
@@ -79,7 +89,7 @@ helm rollback api 1 --namespace pennyos-review --wait
 helm uninstall api --namespace pennyos-review --wait
 ```
 
-Use the known-good revision from `helm history` for rollback. Uninstall removes the API resources. PostgreSQL and its existing Secret have a separate lifecycle and retain the data and migration ledger.
+Use the known-good revision from `helm history` for rollback. Uninstall removes the API resources. PostgreSQL and the existing Secrets have a separate lifecycle. Retain the database, migration ledger, and encryption key together.
 
 ## Published releases
 
@@ -124,4 +134,4 @@ The chart CI workflow also runs a smoke test in kind. To run the same test from 
 bash chart/tests/kind-smoke.sh
 ```
 
-The script builds the API image and creates a disposable cluster with a temporary kubeconfig. It checks that `/readyz` changes from `503` to `200` after migrations, routes traffic through Envoy Gateway, and verifies that a PostgreSQL fixture row survives Helm upgrade, rollback, and uninstall. It also checks liveness and readiness when a database is unavailable or a migration fails, then restores a backup into a fresh database and verifies the recovered fixture. It deletes the test cluster and its databases on exit.
+The script builds the API image and creates a disposable cluster with a temporary kubeconfig. It checks that `/readyz` changes from `503` to `200` after migrations, routes traffic through Envoy Gateway, and verifies that a PostgreSQL fixture row survives Helm upgrade, rollback, and uninstall. It also applies the Phase 1 migration to a database seeded with the Phase 0 schema and checks the retained fixture. The script checks liveness and readiness when a database is unavailable or a migration fails, then restores a backup into a fresh database and verifies the recovered fixture. It deletes the test cluster and its databases on exit.
