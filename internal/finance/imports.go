@@ -30,6 +30,8 @@ type counts struct {
 }
 
 type importJob struct {
+	inline    []importRow
+	RowOffset int         `json:"rowOffset,omitempty"`
 	ID        string      `json:"id"`
 	AccountID string      `json:"accountId"`
 	SourceID  string      `json:"sourceId"`
@@ -44,8 +46,8 @@ func invalidCSV(line int, message string) []importRow {
 	return []importRow{{Line: line, Action: "error", Error: message}}
 }
 
-func countRows(rows []importRow) counts {
-	c := counts{Total: len(rows)}
+func (c *counts) add(rows []importRow) {
+	c.Total += len(rows)
 	for _, row := range rows {
 		switch row.Action {
 		case "insert":
@@ -61,7 +63,6 @@ func countRows(rows []importRow) counts {
 			c.Preserved++
 		}
 	}
-	return c
 }
 
 func (s *scope) plan(accountID, src string, rows []importRow) error {
@@ -129,32 +130,49 @@ func inspectImport(s *scope, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	check, rows := input.prepare(a.Currency, s.today)
-	check.summarize(rows)
-	return check, nil
+	offset, err := pageNumber(s.query, "issueOffset", 0)
+	if err != nil {
+		return nil, err
+	}
+	return input.inspect(a.Currency, s.today, offset)
 }
 
-// Keep the sample small, with errors first. Include all affected lines
-// separately so a file can be fixed in one pass without storing a preview.
-func (c *csvInspection) summarize(rows []importRow) {
-	c.Total = len(rows)
+func (input importInput) inspect(currency, today string, offset int) (csvInspection, error) {
+	var summary csvInspection
+	info, err := input.stream(currency, today, func(rows []importRow) error {
+		summary.summarize(rows, offset)
+		return nil
+	})
+	info.Total, info.Failed, info.Unclassified = summary.Total, summary.Failed, summary.Unclassified
+	info.Samples, info.Issues = summary.Samples, summary.Issues
+	return info, err
+}
+
+// An error near the end displaces a successful sample from an earlier batch.
+// The total counts cover every record even when there are many diagnostics.
+const issuePageSize = 100
+
+func (c *csvInspection) summarize(rows []importRow, offset int) {
+	c.Total += len(rows)
 	const sampleSize = 5
 	for _, row := range rows {
 		if row.Error != "" {
-			c.Issues = append(c.Issues, csvIssue{Line: row.Line, Message: row.Error})
-			if len(c.Samples) < sampleSize {
-				c.Samples = append(c.Samples, row)
+			if c.Failed >= offset && len(c.Issues) < issuePageSize {
+				c.Issues = append(c.Issues, csvIssue{Line: row.Line, Message: row.Error})
 			}
-		} else if row.Entry.Kind == "unclassified" {
+			if c.Failed < sampleSize {
+				c.Samples = slices.Insert(c.Samples, c.Failed, row)
+				if len(c.Samples) > sampleSize {
+					c.Samples = c.Samples[:sampleSize]
+				}
+			}
+			c.Failed++
+			continue
+		}
+		if row.Entry.Kind == "unclassified" {
 			c.Unclassified++
 		}
-	}
-	c.Failed = len(c.Issues)
-	for _, row := range rows {
-		if len(c.Samples) == sampleSize {
-			break
-		}
-		if row.Error == "" {
+		if len(c.Samples) < sampleSize {
 			c.Samples = append(c.Samples, row)
 		}
 	}
@@ -165,19 +183,27 @@ func previewImport(s *scope, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, rows := input.prepare(a.Currency, s.today)
-	job := importJob{AccountID: a.ID, SourceID: input.SourceID, Status: "preview", Rows: rows}
-	if err := s.plan(a.ID, job.SourceID, job.Rows); err != nil {
+	// A storage marker prevents an older binary from interpreting a paged
+	// preview as an empty inline array during a rolling upgrade.
+	job := importJob{AccountID: a.ID, SourceID: input.SourceID, Status: "preview"}
+	err = s.tx.QueryRow(s.ctx, `INSERT INTO pennyos.imports(workspace_id,account_id,source_id,status,counts,rows)
+		VALUES ($1::uuid,$2::uuid,$3::uuid,'preview','{}','{"storage":"paged"}') RETURNING id::text,created_at`,
+		s.workspace, a.ID, job.SourceID).Scan(&job.ID, &job.CreatedAt)
+	if err != nil {
 		return nil, err
 	}
-	job.Counts = countRows(job.Rows)
+	_, err = input.stream(a.Currency, s.today, func(batch []importRow) error { return s.appendRows(&job, batch) })
+	if err != nil {
+		return nil, err
+	}
 	if job.Counts.Failed > 0 {
 		job.Status = "invalid"
 	}
-	err = s.tx.QueryRow(s.ctx, `INSERT INTO pennyos.imports(workspace_id,account_id,source_id,status,counts,rows)
-        VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6) RETURNING id::text,created_at`,
-		s.workspace, a.ID, job.SourceID, job.Status, job.Counts, job.Rows).Scan(&job.ID, &job.CreatedAt)
-	return job, err
+	_, err = s.tx.Exec(s.ctx, "UPDATE pennyos.imports SET status=$1,counts=$2 WHERE workspace_id=$3::uuid AND id=$4::uuid", job.Status, job.Counts, s.workspace, job.ID)
+	if err != nil {
+		return nil, err
+	}
+	return s.importPage(job, false)
 }
 
 func recentImports(s *scope, _ *http.Request) (any, error) {
@@ -209,9 +235,10 @@ func recentImports(s *scope, _ *http.Request) (any, error) {
 
 func (s *scope) loadImport(id string) (importJob, *account, error) {
 	var job importJob
-	err := s.tx.QueryRow(s.ctx, `SELECT id::text,account_id::text,source_id::text,created_at,applied_at,status,counts,rows
+	err := s.tx.QueryRow(s.ctx, `SELECT id::text,account_id::text,source_id::text,created_at,applied_at,status,counts,
+        CASE WHEN jsonb_typeof(rows)='array' THEN rows END
         FROM pennyos.imports WHERE workspace_id=$1::uuid AND id::text=$2`, s.workspace, id).
-		Scan(&job.ID, &job.AccountID, &job.SourceID, &job.CreatedAt, &job.AppliedAt, &job.Status, &job.Counts, &job.Rows)
+		Scan(&job.ID, &job.AccountID, &job.SourceID, &job.CreatedAt, &job.AppliedAt, &job.Status, &job.Counts, &job.inline)
 	if err != nil {
 		return job, nil, err
 	}
@@ -221,7 +248,10 @@ func (s *scope) loadImport(id string) (importJob, *account, error) {
 
 func readImport(s *scope, r *http.Request) (any, error) {
 	job, _, err := s.loadImport(chi.URLParam(r, "importId"))
-	return job, err
+	if err != nil {
+		return nil, err
+	}
+	return s.importPage(job, true)
 }
 
 func applyImport(s *scope, r *http.Request) (any, error) {
@@ -231,29 +261,26 @@ func applyImport(s *scope, r *http.Request) (any, error) {
 	}
 	switch job.Status {
 	case "applied", "stale":
-		return job, nil
+		return s.importPage(job, false)
 	case "invalid":
 		return nil, invalid("invalid_preview")
 	}
 
-	// A new revision or changed field authority invalidates the old preview.
-	// All rows and the applied marker commit together. If the connection is
-	// lost, reading this job distinguishes a committed apply from a retry.
-	current := slices.Clone(job.Rows)
-	if err = s.plan(a.ID, job.SourceID, current); err != nil {
+	applied, err := s.applyRows(job, a)
+	if err != nil {
 		return nil, err
 	}
-	if job.SourceID != a.authority("activity") || !reflect.DeepEqual(current, job.Rows) {
+	if !applied {
 		job.Status = "stale"
-		_, err = s.tx.Exec(s.ctx, `UPDATE pennyos.imports SET status='stale' WHERE workspace_id=$1::uuid AND id=$2::uuid`, s.workspace, job.ID)
-		return job, err
+		_, err = s.tx.Exec(s.ctx, "UPDATE pennyos.imports SET status='stale' WHERE workspace_id=$1::uuid AND id=$2::uuid", s.workspace, job.ID)
+	} else {
+		job.Status = "applied"
+		job.Counts.Processed = job.Counts.Total
+		err = s.tx.QueryRow(s.ctx, `UPDATE pennyos.imports SET status='applied',applied_at=clock_timestamp(),counts=$1
+        WHERE workspace_id=$2::uuid AND id=$3::uuid RETURNING applied_at`, job.Counts, s.workspace, job.ID).Scan(&job.AppliedAt)
 	}
-	if err = s.persistRows(a, job.SourceID, job.ID, job.Rows); err != nil {
+	if err != nil {
 		return nil, err
 	}
-	job.Status = "applied"
-	job.Counts.Processed = job.Counts.Total
-	err = s.tx.QueryRow(s.ctx, `UPDATE pennyos.imports SET status='applied',applied_at=clock_timestamp(),counts=$1
-        WHERE workspace_id=$2::uuid AND id=$3::uuid RETURNING applied_at`, job.Counts, s.workspace, job.ID).Scan(&job.AppliedAt)
-	return job, err
+	return s.importPage(job, false)
 }

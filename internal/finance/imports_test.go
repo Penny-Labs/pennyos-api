@@ -6,6 +6,12 @@ import (
 	"testing"
 )
 
+func countRows(rows []importRow) counts {
+	var c counts
+	c.add(rows)
+	return c
+}
+
 func TestCSVContract(t *testing.T) {
 	header := csvHeader + "\n"
 	good := "x,2026-04-01,\"Shop, East\",-20.5,USD,expense,Travel,,\n"

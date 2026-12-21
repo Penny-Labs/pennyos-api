@@ -352,15 +352,3 @@ func generatedKey(e entryData) string {
 	hash := sha256.Sum256([]byte(key))
 	return fmt.Sprintf("csv-%x", hash)
 }
-
-func (input importInput) prepare(currency, today string) (csvInspection, []importRow) {
-	var rows []importRow
-	info, err := input.stream(currency, today, func(batch []importRow) error {
-		rows = append(rows, batch...)
-		return nil
-	})
-	if err != nil {
-		return info, invalidCSV(1, "Could not read the statement.")
-	}
-	return info, rows
-}

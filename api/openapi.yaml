@@ -952,6 +952,11 @@ paths:
       - $ref: "#/components/parameters/AccountID"
     post:
       operationId: inspectImport
+      parameters:
+        - name: issueOffset
+          in: query
+          description: Number of validation errors to skip. Does not change the totals or sample.
+          schema: { type: integer, minimum: 0, default: 0 }
       summary: Detect the statement layout and check the proposed mapping without saving records
       security: [{ session: [] }]
       requestBody:
@@ -974,6 +979,9 @@ paths:
       - $ref: "#/components/parameters/AccountID"
     post:
       operationId: previewImport
+      parameters:
+        - $ref: "#/components/parameters/ImportOffset"
+        - $ref: "#/components/parameters/ImportLimit"
       summary: Validate a UTF-8 transaction CSV and store a durable preview
       security: [{ session: [] }]
       requestBody:
@@ -1012,7 +1020,10 @@ paths:
       - $ref: "#/components/parameters/ImportID"
     get:
       operationId: readImport
-      summary: Read a saved preview or applied job with row outcomes
+      parameters:
+        - $ref: "#/components/parameters/ImportOffset"
+        - $ref: "#/components/parameters/ImportLimit"
+      summary: Read saved decisions with errors first, then in statement order
       security: [{ session: [] }]
       responses:
         "200":
@@ -1029,6 +1040,9 @@ paths:
       - $ref: "#/components/parameters/ImportID"
     post:
       operationId: applyImport
+      parameters:
+        - $ref: "#/components/parameters/ImportOffset"
+        - $ref: "#/components/parameters/ImportLimit"
       summary: Apply a valid preview atomically or return its saved result
       security: [{ session: [] }]
       responses:
@@ -1164,6 +1178,16 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    ImportOffset:
+      name: offset
+      in: query
+      description: Number of row decisions to skip in the response. The entire job is processed.
+      schema: { type: integer, minimum: 0, default: 0 }
+    ImportLimit:
+      name: limit
+      in: query
+      description: Page size for row decisions. Use counts.total to navigate the whole statement.
+      schema: { type: integer, minimum: 1, maximum: 500, default: 500 }
     ImportID:
       name: importId
       in: path
@@ -1510,7 +1534,8 @@ components:
         unclassified: { type: integer }
         issues:
           type: array
-          description: All errors with the original physical line numbers
+          maxItems: 100
+          description: A page of errors in physical line order. Use issueOffset to read more.
           items:
             type: object
             required: [line, message]
@@ -1550,8 +1575,10 @@ components:
             failed: { type: integer }
             preserved: { type: integer }
             processed: { type: integer }
+        rowOffset: { type: integer, minimum: 0, default: 0, description: Starting index of this page }
         rows:
           type: array
+          description: Page of decisions. Creation and apply return file order. GET returns invalid rows first.
           items:
             type: object
             required: [line, action, original, entry, preserved, previousRevision]

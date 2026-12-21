@@ -288,7 +288,7 @@ func TestCSVAlternateFormatRevision(t *testing.T) {
 func TestCSVReportsAllBadLines(t *testing.T) {
 	file := "Posted,Name,Amount\n2026-04-01,Store,3.50\n" + strings.Repeat("2026-04-01,Shop,not-money\n", 8)
 	check, rows := (importInput{CSV: file}).prepare("USD", statementToday)
-	check.summarize(rows)
+	check.summarize(rows, 0)
 	if check.Total != 9 || check.Failed != 8 || len(check.Issues) != 8 || check.Issues[7].Line != 10 || len(check.Samples) != 5 || check.Samples[0].Line != 3 {
 		t.Fatalf("incomplete statement diagnostics %+v", check)
 	}
@@ -359,4 +359,16 @@ func FuzzCSVMapping(f *testing.F) {
 			t.Fatalf("confirmation changed an accepted import %+v to %+v", rows, confirmed)
 		}
 	})
+}
+
+func (input importInput) prepare(currency, today string) (csvInspection, []importRow) {
+	var rows []importRow
+	info, err := input.stream(currency, today, func(batch []importRow) error {
+		rows = append(rows, batch...)
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	return info, rows
 }
