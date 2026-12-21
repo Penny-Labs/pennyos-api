@@ -102,3 +102,16 @@ func TestContextActivationAndRetention(t *testing.T) {
 		t.Fatal("moving the account lost its activity")
 	}
 }
+
+func TestAmbiguousScopeCannotFallBackToActualRecords(t *testing.T) {
+	f := newFixture(t)
+	for _, query := range []string{
+		"mode=actual&mode=fixture", "mode=fixture;views=personal", "mode=",
+		"views=personal&views=household", "accounts=&accounts=id", "through=",
+	} {
+		f.with(query).request("POST", "accounts", newAccountInput("bank"), 400)
+		f.with(query).request("GET", "overview", nil, 400)
+	}
+	f.assertAccounts()
+	f.with("mode=fixture").assertAccounts()
+}

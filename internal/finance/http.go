@@ -92,7 +92,18 @@ func handler(access *identity.Service, status int, fn operation) http.HandlerFun
 		}
 		var result any
 		err := access.WithinWorkspace(r, func(tx pgx.Tx, id string) error {
-			s := &scope{ctx: r.Context(), tx: tx, workspace: id, query: r.URL.Query(), today: time.Now().UTC().Format(time.DateOnly)}
+			// URL.Query silently discards malformed fields. Avoid turning a bad
+			// sample-mode link or repeated account filter into a broader request.
+			query, err := url.ParseQuery(r.URL.RawQuery)
+			if err != nil {
+				return invalid("invalid_selection")
+			}
+			for _, key := range []string{"mode", "views", "accounts", "from", "through"} {
+				if values, ok := query[key]; ok && (len(values) != 1 || values[0] == "") {
+					return invalid("invalid_selection")
+				}
+			}
+			s := &scope{ctx: r.Context(), tx: tx, workspace: id, query: query, today: time.Now().UTC().Format(time.DateOnly)}
 			s.mode = s.query.Get("mode")
 			if s.mode == "" {
 				s.mode = "actual"
@@ -106,7 +117,7 @@ func handler(access *identity.Service, status int, fn operation) http.HandlerFun
 			if r.Method != http.MethodGet {
 				lock = " FOR UPDATE"
 			}
-			err := tx.QueryRow(s.ctx, `SELECT household,business FROM pennyos.workspaces WHERE id=$1::uuid`+lock, id).Scan(&s.household, &s.business)
+			err = tx.QueryRow(s.ctx, `SELECT household,business FROM pennyos.workspaces WHERE id=$1::uuid`+lock, id).Scan(&s.household, &s.business)
 			if err != nil {
 				return err
 			}
