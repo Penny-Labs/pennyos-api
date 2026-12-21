@@ -54,6 +54,8 @@ kubectl -n pennyos-review create secret generic pennyos-migrator \
 
 Before upgrading a database you plan to keep, take a backup and rehearse the restore below. Stop writes during an incompatible change. Run the [migration Job](../chart/README.md#configure-postgresql-and-install) with its image set to `ghcr.io/penny-labs/pennyos-api@` followed by the chosen API digest. Wait for completion. The Job gets the owner URL. The running API only needs the restricted URL and the key. The migration ledger in `public.pennyos_schema_migrations` should show version 7 and `dirty = false` for this checkpoint.
 
+Schema 7 preserves earlier import previews. Upgrade the API before the UI. Older API versions cannot process the new paged previews. Finish the API rollout before starting new imports. The restricted database role needs `TEMPORARY` on the PennyOS database to track repeated transaction IDs during a large upload. This privilege does not grant schema creation rights. Allow space for temporary upload data, database work files and durable transaction history. Each upload request stays within the regular 2 MiB JSON envelope. Size any gateway response timeout for the largest import you expect to apply in one transaction.
+
 ```sh
 : "${API_DIGEST:?Supply the verified API digest}"
 : "${UI_DIGEST:?Supply the verified UI index digest}"
@@ -89,14 +91,15 @@ Before letting others test, confirm that a second workspace opens empty, a secon
 
 ## Back up and rehearse recovery
 
-Back up the entire database, including the ledger and all schemas, plus a separately secured copy of the matching key. Retain the original owner role name, the runtime role configuration and the browser origin. Test each backup on an isolated database before relying on it.
+Back up the database, including the ledger and all schemas, plus a separately secured copy of the matching key. Exclude the contents of `import_uploads` and `import_parts` from logical dumps. These unlogged tables temporarily hold original statement fragments, which may include unmapped fields or other accounts. The API rejects drafts after an hour of inactivity and checks for expired drafts every five minutes. A failover can discard unfinished uploads. Saved imports and their row decisions belong in the backup. Retain the original owner role name, the runtime role configuration and the browser origin. Test each backup on an isolated database before relying on it.
 
 The examples assume PostgreSQL service profiles with protected credentials. Configure `pennyos_source` for the source database and `pennyos_restore` for a **different, empty** database. Verify the host, database name and owner on each. Create the original owner and restricted role first if restoring onto another cluster. Use compatible PostgreSQL client tools and a new private backup directory.
 
 ```sh
 umask 077
 : "${BACKUP_DIR:?Supply a new private backup directory}"
-PGSERVICE=pennyos_source pg_dump -Fc --file="$BACKUP_DIR/pennyos.dump"
+PGSERVICE=pennyos_source pg_dump -Fc --exclude-table-data=pennyos.import_uploads \
+  --exclude-table-data=pennyos.import_parts --file="$BACKUP_DIR/pennyos.dump"
 pg_restore --exit-on-error --dbname='service=pennyos_restore' "$BACKUP_DIR/pennyos.dump"
 psql 'service=pennyos_restore' -X -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;

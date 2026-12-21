@@ -13,7 +13,7 @@ Use **Sample records** and a separate, empty USD bank account for the [fictional
 
 ## Check the file and mapping
 
-PennyOS reads one table of delimited text. Each transaction needs a date and an amount. Supply a description from one or two columns or set a fallback. Use up to 256 columns, 500 transactions per selected range and 512 KiB of UTF-8 text per file. Split a larger file at a transaction boundary. Export a spreadsheet as text first.
+PennyOS reads one table of delimited text. Each transaction needs a date and an amount. Supply a description from one or two columns or set a fallback. Select the complete statement, regardless of its row count, column count or file size. The browser and API process large files in parts. Export a spreadsheet as text first.
 
 - **File options** lets you choose an encoding if names look wrong. The browser detects UTF-8 and byte-order-marked UTF-16 and falls back to Windows-1252. The API receives the decoded text.
 - **File layout** lets you choose another separator, set double, single or no quotes, and select a line range. Commas, semicolons, tabs, pipes and Excel `sep=` hints are among the recognized layouts. The first line includes column names when present. Use **A transaction** for a headerless export. Line numbers count physical lines, including lines inside quoted fields. Use **Read columns again** after adjusting the layout. Check that titles and totals fall outside the range.
@@ -22,6 +22,14 @@ PennyOS reads one table of delimited text. Each transaction needs a date and an 
 - **Number format** distinguishes `1,234.56` from `1.234,56`. Select the decimal mark if a value like `1,234` has no other context. Grouping spaces, apostrophes, matching currency symbols, parentheses, trailing minus signs and CR or DR markers are accepted. Use **Amounts in cents** only for integer minor units. The same unit applies to sale basis. PennyOS never rounds extra precision or exchanges currencies.
 - **More fields** includes currency, transaction classification, category, matching reference and cost basis. If a file has multiple accounts, map its account column and select one value per destination. Repeat for each remaining account. Verify the currency and destination before applying. Only selected rows and mapped values are saved.
 - **Classify statement labels** maps the export's transaction types to the supported kinds below. A category such as Groceries is separate from the treatment as an expense. Unknown classifications stay unclassified by default and contribute nothing to income or spending. **Use the amount sign** treats positive amounts as income and negative amounts as expenses. Check transfers, refunds and payments before using that option.
+
+### Large statements
+
+Choose the original export once. The browser reads it in 128 KiB slices, preserves characters across boundaries and waits for each upload acknowledgement. **Cancel** stops the transfer. A file with multiple accounts still needs one preview per destination. The date and decimal choices use evidence across the selected transactions, including the last row.
+
+The API temporarily stages large uploads in the selected workspace. It reuses the same file when you edit a mapping. Choosing **Change file or account** discards the draft. Saving a preview removes the draft and keeps only the mapped values and decisions for the selected transactions. An interrupted draft expires after one hour of inactivity. If it expires, upload the file again. A saved preview survives a restart.
+
+The sample shows up to five rows, with errors first. Expand the error list to review more. The saved preview shows 20 decisions per page. Use **Last** to check the end. **Apply import** commits all pages together. A problem on any line blocks the entire import.
 
 ### Transaction IDs and overlaps
 
@@ -59,11 +67,24 @@ Supported kinds are `income`, `expense`, `refund`, `transfer`, `card_payment`, `
 
 The paths below are relative to `/v1/workspaces/{workspaceId}/finance`. Keep the same data mode and selected views on each request. File contents, saved previews, original field values and classifications are private financial data. Protect the database and its backups accordingly.
 
-1. Post a JSON object with `sourceId` and `csv` to `/accounts/{accountId}/imports/inspect`. The response includes the layout, suggested fields, account choices, source types and up to five samples with problems first. This step saves nothing. To check edits, send the file again with `format` and `mapping`. A supplied mapping replaces the suggestions. Positions start at 1. Zero or an omitted column leaves a field unmapped.
+1. Post a JSON object with `sourceId` and either `csv` or a completed `uploadId` to `/accounts/{accountId}/imports/inspect`. The response includes the layout, suggested fields, account choices, source types and up to five samples with problems first. Inspection creates no job or activity. To check edits, send the same input with `format` and `mapping`. Read further pages of 100 errors using `?issueOffset=100`, then `?issueOffset=200` and so on. The total error count stays in `failed`. A supplied mapping replaces the suggestions. Positions start at 1. Zero or an omitted column leaves a field unmapped.
 2. Post the same input to `/accounts/{accountId}/imports`. A preview persists the mapped rows, their original values, line numbers and decisions. It changes no activity. You can omit the inspection call for known layouts. The four-row template produces four inserts.
-3. An **invalid** job blocks the whole file. Correct the listed lines and submit another preview. A broken quote can prevent parsing the rest of the file. Size and header failures apply to the entire file.
+3. An **invalid** job blocks the whole file. Correct the listed lines and submit another preview. A broken quote can prevent parsing the rest of the file. Review the file layout when header or separator detection fails.
 4. Confirm a **preview** by posting to `/imports/{importId}/apply`. All revisions and the **applied** status commit together. The processed count moves from zero to the number of accepted rows, including duplicates. There is no asynchronous worker to start.
 5. After a timeout or restart read `/imports/{importId}` or the 50 most recent jobs from `/imports`. Retry a preview with the same ID. Replaying an applied job returns the recorded outcome. A **stale** preview means another apply or source change affected the decision. Preview the file again and review the changes.
+
+The preview, detail and apply responses accept `offset` and `limit` for row decisions. The default and largest page size is 500. Keep reading until the number of reviewed decisions reaches `counts.total`. For example, `GET /imports/{importId}?offset=500&limit=20` returns the next 20 decisions. The detail endpoint lists errors first. Preview creation and apply return file order. Pagination never changes the rows processed by an apply.
+
+### Upload a file in parts
+
+Each JSON request fits within 2 MiB, including escaping. For larger files, send UTF-8 fragments to `POST /accounts/{accountId}/imports/uploads`. A part can end inside a quoted record. Keep complete Unicode characters and preserve newlines between parts. Do not repeat headers.
+
+1. Send `sourceId`, `part: 0`, `content` and `final: false`. The API returns `uploadId`, the accepted count `parts` and `complete`.
+2. Include the same source and returned upload ID in each subsequent request. Set `part` to the previous response's `parts` count. Wait for each response. Send `final: true` with the last fragment. A single-part upload can use `final: true` on part 0.
+3. Use `uploadId` in place of `csv` for inspection and preview. The API binds the upload to the user, workspace, account and verified source. It rejects incomplete uploads, repeated parts and gaps. After a lost acknowledgement, discard the draft and start a fresh upload.
+4. Use `DELETE /accounts/{accountId}/imports/uploads/{uploadId}` to discard a draft. Creating a preview consumes the upload in the same database transaction. Check **Recent imports** after an interrupted save before submitting the file again.
+
+### Mapping example
 
 The following `format` and `mapping` fields reproduce the sample bank export choices. Add the actual verified `sourceId` and the complete text of the [sample file](examples/statement.csv) as `csv`. See the [OpenAPI schema](../api/openapi.yaml) for all options.
 
@@ -93,4 +114,4 @@ Use `GET /transactions/{entryId}` to inspect the applied source revisions. `PUT 
 
 ## Verification
 
-With a freshly migrated disposable database and the test URLs from the [API guide](../README.md), run `go test -count=1 -v ./internal/finance`. The PostgreSQL suite checks inspection without persistence, scoped account filtering, preserving mapped source values, generated IDs, an injected failure during the final status update, a clean retry, duplicate and overlapping files, preserved corrections and cross-workspace denial. It also exercises invalid dates, currencies, malformed rows, size limits and manual retries.
+With a freshly migrated disposable database and the test URLs from the [API guide](../README.md), run `go test -count=1 -v ./internal/finance`. The PostgreSQL suite checks inspection without persistence, scoped account filtering, preserving mapped source values, generated IDs, an injected failure during the final status update, a clean retry, duplicate and overlapping files, preserved corrections and cross-workspace denial. It also exercises invalid dates, currencies, malformed rows, line 502, multi-megabyte uploads, stale decisions on later pages, cancellation, expiry and manual retries.
