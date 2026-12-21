@@ -122,6 +122,14 @@ func readStatement(s *scope, r *http.Request) (*account, importInput, error) {
 	if input.SourceID == "" || input.SourceID != a.authority("activity") {
 		return nil, input, invalid("activity_source_required")
 	}
+	if input.UploadID != "" {
+		if input.CSV != "" {
+			return nil, input, invalid("invalid_request")
+		}
+		if err := s.openUpload(a, &input); err != nil {
+			return nil, input, err
+		}
+	}
 	return a, input, nil
 }
 
@@ -202,6 +210,11 @@ func previewImport(s *scope, r *http.Request) (any, error) {
 	_, err = s.tx.Exec(s.ctx, "UPDATE pennyos.imports SET status=$1,counts=$2 WHERE workspace_id=$3::uuid AND id=$4::uuid", job.Status, job.Counts, s.workspace, job.ID)
 	if err != nil {
 		return nil, err
+	}
+	if input.UploadID != "" {
+		if err := s.discardUpload(a.ID, input.UploadID); err != nil {
+			return nil, err
+		}
 	}
 	return s.importPage(job, false)
 }

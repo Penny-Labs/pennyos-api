@@ -944,6 +944,69 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Transaction" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/imports/uploads:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: uploadStatement
+      summary: Append the next ordered UTF-8 text part of a statement
+      description: Start with part 0 and omit uploadId. Send the returned ID with subsequent parts. Only a final, complete upload can be inspected or saved. Drafts expire after one hour of inactivity.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sourceId, part, content, final]
+              properties:
+                sourceId: { type: string, format: uuid }
+                uploadId: { type: string, format: uuid }
+                part: { type: integer, minimum: 0 }
+                content: { type: string, minLength: 1, description: A UTF-8 text fragment. Keep each JSON request within 2 MiB. }
+                final: { type: boolean }
+      responses:
+        "200":
+          description: Accepted part and the index of the next part
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [uploadId, parts, complete]
+                properties:
+                  uploadId: { type: string, format: uuid }
+                  parts: { type: integer, minimum: 1 }
+                  complete: { type: boolean }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/imports/uploads/{uploadId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+      - name: uploadId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: discardStatement
+      summary: Discard a temporary statement and all its parts
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: No matching draft remains
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [discarded]
+                properties:
+                  discarded: { type: boolean }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/imports/inspect:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -1460,10 +1523,14 @@ components:
         history: { type: array, items: { $ref: "#/components/schemas/Revision" } }
     ImportInput:
       type: object
-      required: [sourceId, csv]
+      required: [sourceId]
+      oneOf:
+        - required: [csv]
+        - required: [uploadId]
       properties:
         sourceId: { type: string, format: uuid }
-        csv: { type: string, description: UTF-8 delimited text. See the import guide. }
+        uploadId: { type: string, format: uuid, description: Completed temporary upload. Saving a preview consumes it. }
+        csv: { type: string, description: Inline delimited text for requests within 2 MiB. Send larger statements in parts using uploads. }
         format: { $ref: "#/components/schemas/CSVFormat" }
         mapping: { $ref: "#/components/schemas/CSVMapping" }
     CSVFormat:

@@ -11,8 +11,10 @@ import (
 
 type importInput struct {
 	open     func() io.Reader
+	prior    func([]string) (map[string]int, error)
+	UploadID string      `json:"uploadId,omitempty"`
 	SourceID string      `json:"sourceId"`
-	CSV      string      `json:"csv"`
+	CSV      string      `json:"csv,omitempty"`
 	Format   csvFormat   `json:"format"`
 	Mapping  *csvMapping `json:"mapping,omitempty"`
 }
@@ -61,6 +63,19 @@ func (input importInput) stream(currency, today string, emit func([]importRow) e
 	occurrences := map[string]int{}
 	rows := make([]importRow, 0, importBatchSize)
 	flush := func() error {
+		if input.prior != nil {
+			keys := make([]string, 0, len(rows))
+			for i := range rows {
+				if rows[i].Error == "" {
+					keys = append(keys, rows[i].Entry.ExternalID)
+				}
+			}
+			previous, err := input.prior(keys)
+			if err != nil {
+				return err
+			}
+			occurrences = previous
+		}
 		for i := range rows {
 			row := &rows[i]
 			if row.Error == "" {

@@ -140,6 +140,7 @@ func serve(parent context.Context, cfg config.Config, logger logr.Logger) error 
 			}
 			router := service.Handler()
 			finance.Register(router, service)
+			go finance.ExpireUploads(ctx, pool, logger)
 			api = router
 			checkReady = func(ctx context.Context) error {
 				return database.CheckReady(ctx, pool)

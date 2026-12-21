@@ -67,6 +67,8 @@ func Register(router chi.Router, access *identity.Service) {
 		handle("GET", "/accounts/{accountId}/transactions", 200, accountTransactions)
 		handle("GET", "/transactions/{entryId}", 200, getTransaction)
 		handle("PUT", "/transactions/{entryId}/classification", 200, correctTransaction)
+		handle("POST", "/accounts/{accountId}/imports/uploads", 200, uploadStatement)
+		handle("DELETE", "/accounts/{accountId}/imports/uploads/{uploadId}", 200, discardStatement)
 		handle("POST", "/accounts/{accountId}/imports/inspect", 200, inspectImport)
 		handle("POST", "/accounts/{accountId}/imports", 201, previewImport)
 		handle("GET", "/imports", 200, recentImports)
@@ -78,7 +80,7 @@ func Register(router chi.Router, access *identity.Service) {
 func handler(access *identity.Service, status int, fn operation) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Bound the request before opening a write transaction.
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodDelete {
 			media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil || media != "application/json" {
 				writeError(w, invalid("invalid_request"))
