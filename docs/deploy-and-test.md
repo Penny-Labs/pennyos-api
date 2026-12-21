@@ -1,0 +1,129 @@
+# Deploy and test PennyOS privately
+
+Use [the Docker quick start](../README.md#start-the-whole-app-with-docker) for a single-machine trial. This guide covers the two Helm releases, a separate PostgreSQL database and a recovery rehearsal. Start with fictional data. The supported inputs are manual entries and the [documented CSV](imports.md). Each workspace has one manager. No institution, trading or external identity credentials are needed.
+
+## Choose the builds and browser address
+
+Use matching Phase 6 checkouts in sibling directories. Run the examples from `pennyos-api`. Both charts accept an image digest. Use the chart directories in the checkouts for this checkpoint. A push to `main` publishes images only. The historical chart versions in the registry refer to earlier software.
+
+| Setting | API | UI |
+| --- | --- | --- |
+| Image | `ghcr.io/penny-labs/pennyos-api` | `ghcr.io/penny-labs/pennyos-app` |
+| Main build | `latest` for Linux amd64 | `sha-<full UI commit>` for Linux amd64 and arm64 |
+| Release and internal Service | `api` creates `pennyos-api:8080` | `ui` creates `ui-pennyos-ui:3000` |
+| Browser address | `auth.origin` must match the UI origin exactly | Use one stable hostname for sign-in and passkeys |
+
+Save both Git revisions, both registry digests, Helm values and the matching database backup reference. Copy the `sha256:…` values from the successful image workflow summaries into `API_DIGEST` and `UI_DIGEST` in your shell. Pin the tested digests even if a newer build becomes available. Use an amd64 node for the published API image. On an arm64-only test cluster build the API for the target architecture and use a registry you control.
+
+Use a private cluster and trusted internal network. The example uses `http://localhost:3000` through a port-forward. For a [UI Gateway](https://github.com/Penny-Labs/pennyos-app/blob/main/chart/README.md#route-through-a-gateway), terminate TLS there, set `auth.origin` to the exact HTTPS address including any nonstandard port and omit paths or trailing slashes. Keep the API HTTPRoute disabled. Route the browser to the UI, including `/api/*`. The UI proxies sign-in, sessions and financial requests. Keep request bodies, cookies, setup tokens, query strings and database URLs out of access logs.
+
+## Prepare PostgreSQL and secrets
+
+Use a dedicated PostgreSQL database. The local checks used PostgreSQL 18.7. Prepare these protected files outside both checkouts. The example uses `$PRIVATE_DIR` for their directory. Store single values with no trailing newline.
+
+| File | Contents |
+| --- | --- |
+| `migration-url` | PostgreSQL connection URL for the schema and ledger owner |
+| `runtime-url` | URL for the same database with the restricted `pennyos_runtime` login |
+| `runtime-password` | The raw password for that login, before URL encoding |
+| `auth-key` | One saved 32-byte encryption key as 64 hex characters |
+
+Use verified TLS for remote database connections. For a new installation generate the key once, for example with `openssl rand -hex 32` in a protected environment. Keep a separately protected recovery copy. An existing database must retain its matching key. A valid new key can pass readiness while making stored authenticator and fixture secrets unreadable.
+
+Provision the login once per PostgreSQL **cluster**. Use a bootstrap connection with role creation rights and network access to the database. If the migration owner lacks those rights, use a separate bootstrap URL for this step. The command checks the password of an existing role and leaves it unchanged. The server rejects privileged runtime logins and owners of the PennyOS schema or tables.
+
+```sh
+: "${PRIVATE_DIR:?Set the directory containing protected files}"
+make build
+PENNYOS_DATABASE_URL="$(cat "$PRIVATE_DIR/migration-url")" \
+  bin/pennyos-api migrate provision-runtime < "$PRIVATE_DIR/runtime-password"
+```
+
+On a first install, create the namespace and two Secrets. For upgrades use the existing namespace and verified Secrets. Configure registry pull credentials for private packages on both releases and the migration Job as needed.
+
+```sh
+kubectl create namespace pennyos-review
+kubectl -n pennyos-review create secret generic pennyos-runtime \
+  --from-file=database-url="$PRIVATE_DIR/runtime-url" \
+  --from-file=auth-key="$PRIVATE_DIR/auth-key"
+kubectl -n pennyos-review create secret generic pennyos-migrator \
+  --from-file=database-url="$PRIVATE_DIR/migration-url"
+```
+
+## Migrate, install and verify
+
+Before upgrading a database you plan to keep, take a backup and rehearse the restore below. Stop writes during an incompatible change. Run the [migration Job](../chart/README.md#configure-postgresql-and-install) with its image set to `ghcr.io/penny-labs/pennyos-api@` followed by the chosen API digest. Wait for completion. The Job gets the owner URL. The running API only needs the restricted URL and the key. The migration ledger in `public.pennyos_schema_migrations` should show version 6 and `dirty = false` for this checkpoint.
+
+```sh
+: "${API_DIGEST:?Supply the verified API digest}"
+: "${UI_DIGEST:?Supply the verified UI index digest}"
+
+helm upgrade --install api chart/ -n pennyos-review --wait \
+  --set-string image.repository=ghcr.io/penny-labs/pennyos-api \
+  --set-string "image.digest=$API_DIGEST" \
+  --set-string database.existingSecret.name=pennyos-runtime \
+  --set-string database.existingSecret.key=database-url \
+  --set-string auth.existingSecret.name=pennyos-runtime \
+  --set-string auth.existingSecret.key=auth-key \
+  --set-string auth.origin=http://localhost:3000
+
+helm upgrade --install ui ../pennyos-app/chart/ -n pennyos-review --wait \
+  --set-string image.repository=ghcr.io/penny-labs/pennyos-app \
+  --set-string "image.digest=$UI_DIGEST" \
+  --set-string 'env[0].name=NUXT_API_BASE_URL' \
+  --set-string 'env[0].value=http://pennyos-api.pennyos-review.svc:8080'
+
+kubectl -n pennyos-review port-forward service/ui-pennyos-ui 3000:3000
+```
+
+Keep the port-forward running. In a second terminal check readiness and obtain an enrollment token for your tester. Use a private terminal because the second command prints the one-time token.
+
+```sh
+curl --fail http://localhost:3000/api/status
+kubectl -n pennyos-review exec deployment/pennyos-api -- /pennyos-api accounts create tester@example.test
+```
+
+Expect `{"status":"ready"}`. The UI's `/healthz` checks its own process only. Open [PennyOS](http://localhost:3000), choose **Set up account**, and follow the [first workspace walkthrough](https://github.com/Penny-Labs/pennyos-app/blob/main/docs/first-workspace.md). Leave `NUXT_PUBLIC_FIXTURES_ENABLED` off. **Sample records** uses the real API and an isolated data mode.
+
+Before letting others test, confirm that a second workspace opens empty, a second user cannot open the first user's saved link, and signing out in one tab removes the private view in another. Verify that Household and Business start disabled. Save recovery codes privately and test reauthentication. Use the same hostname for passkeys on subsequent visits.
+
+## Back up and rehearse recovery
+
+Back up the entire database, including the ledger and all schemas, plus a separately secured copy of the matching key. Retain the original owner role name, the runtime role configuration and the browser origin. Test each backup on an isolated database before relying on it.
+
+The examples assume PostgreSQL service profiles with protected credentials. Configure `pennyos_source` for the source database and `pennyos_restore` for a **different, empty** database. Verify the host, database name and owner on each. Create the original owner and restricted role first if restoring onto another cluster. Use compatible PostgreSQL client tools and a new private backup directory.
+
+```sh
+umask 077
+: "${BACKUP_DIR:?Supply a new private backup directory}"
+PGSERVICE=pennyos_source pg_dump -Fc --file="$BACKUP_DIR/pennyos.dump"
+pg_restore --exit-on-error --dbname='service=pennyos_restore' "$BACKUP_DIR/pennyos.dump"
+psql 'service=pennyos_restore' -X -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DELETE FROM pennyos.sessions;
+DELETE FROM pennyos.auth_flows;
+COMMIT;
+SELECT version, dirty FROM public.pennyos_schema_migrations;
+SQL
+```
+
+Clear restored sessions and pending challenges, including outstanding setup tokens, **only in the isolated restored database**. Compare revocations and password, passkey, authenticator or recovery-code changes since the backup. Revoke or reset affected access before opening the restored system. A backup may predate a credential change or the deletion of a fixture secret.
+
+Point a separate API at the copy with its restricted login and original key. Apply any required migrations there. Verify readiness, a new MFA login, workspace access and a known balance and transaction. Check that another user is denied. The UI's `yarn test:paired` rehearses these steps on disposable databases and also decrypts, reads and revokes a fixture connection.
+
+## Recover a failed upgrade
+
+1. Stop writes and record the failed revision, migration version, dirty flag and sanitized Job diagnostics. Preserve the failed database for investigation. Never clear a dirty flag to force readiness.
+2. If the schema is compatible, use `helm history` and roll back the affected release to its verified prior revision. Retest the pair. Helm rollback changes Kubernetes resources only.
+3. For incompatible or partial migrations, restore the last known-good backup to a new database. Reconcile later writes before cutover. Test the old pair on the restored schema or apply and verify the corrected migration on the copy.
+4. Update both database references for the recovered database, keep its matching encryption key, restart the affected workloads and repeat the access checks. Keep the original database isolated until the recovery is accepted.
+
+## Rotate credentials and retire test data
+
+- Coordinate runtime password changes across every database using the cluster-wide login. Update the role through a protected administrator session, replace the runtime URL Secret, restart API pods and verify fresh connections. Update migration credentials separately.
+- Recover a lost authenticator with the password and a saved recovery code, or verify the user's identity before issuing an operator reset. Completing reset invalidates prior sessions and passkeys. See [local sign-in](../README.md#local-sign-in).
+- This checkpoint has no online encryption-key rotation. Preserve the original key for every retained backup. A key change requires a verified re-encryption migration or a fresh test installation. Replacing the key alone can lose access to existing encrypted records.
+- Revoking a fixture connection removes its encrypted credential and blocks future reads. Revocation metadata remains. Disabling a financial view hides its records and preserves them for reactivation. Account edits, imports, rejected previews and revisions can persist in the database and backups.
+- The operator decides how long to keep a private trial. There is no per-user erasure workflow or automatic purge of financial history. Use an isolated database for the trial. At retirement stop access, confirm the exact database or volume and dispose of it, retained copies and associated secrets according to the chosen retention period. Uninstalling Helm releases or stopping Compose leaves persistent data intact.
+
+Review [what was tested](verification.md) before expanding the audience or using sensitive data.

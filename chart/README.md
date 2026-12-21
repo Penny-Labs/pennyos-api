@@ -2,6 +2,8 @@
 
 The chart runs the API behind a `ClusterIP` Service. The checkout defaults to `pennyos-api:local`, which matches `make docker-build`. Load that image into your local cluster or set `image.repository` and `image.tag` to an image your cluster can pull. Use `imagePullSecrets` for an authenticated registry.
 
+For the Phase 6 checkpoint, use the chart from the same checkout as the API image. The [paired deployment guide](../docs/deploy-and-test.md) covers both services, role provisioning, enrollment and recovery. The historical OCI example below pins an earlier image.
+
 ## Build and package
 
 ```sh
@@ -13,7 +15,7 @@ Set Kubernetes probe options through `livenessProbe` and `readinessProbe`. The d
 
 ## Configure PostgreSQL and install
 
-Provision PostgreSQL outside the API release. The migration user owns the schema and ledger. Before the first Phase 1 migration, run `pennyos-api migrate provision-runtime` with the database owner URL and the password for `pennyos_runtime` on standard input.
+Provision PostgreSQL outside the API release. The migration user owns the schema and ledger. Before applying the identity migration (version 2) on a new cluster, run `pennyos-api migrate provision-runtime` with the database owner URL and the password for `pennyos_runtime` on standard input.
 
 Create separate Secrets from protected files with no trailing newline. The API pod reads the runtime URL and encryption key. The migration Job reads the owner URL.
 
@@ -80,7 +82,7 @@ With these values, cluster workloads can check readiness at `http://pennyos-api.
 
 ## Upgrade, roll back, and uninstall
 
-Verify a PostgreSQL backup before applying schema changes. Run the migration Job with the target image before upgrading. Keep schema changes compatible with the previous API image so Helm can restore that Kubernetes revision against the same database.
+Verify a PostgreSQL backup before applying schema changes. Run the migration Job with the target image before upgrading. Check that the previous API can use the migrated schema before choosing a Helm-only rollback. For incompatible changes, use the [database recovery procedure](../docs/deploy-and-test.md#recover-a-failed-upgrade).
 
 ```sh
 helm upgrade api chart/ --namespace pennyos-review --values pennyos-values.yaml --wait
@@ -93,7 +95,7 @@ Use the known-good revision from `helm history` for rollback. Uninstall removes 
 
 ## Published releases
 
-Push to `main` or tag a commit on `main` to publish a release.
+Image and chart publication use separate triggers.
 
 - A push to `main` publishes the tested Linux amd64 image as `ghcr.io/penny-labs/pennyos-api:latest` after API CI passes. The run must still match the tip of `main` when publication starts.
 - `vX.Y.Z` runs API CI and publishes the tested Linux amd64 image to `ghcr.io/penny-labs/pennyos-api` under the version and `sha-<commit>` tags.
