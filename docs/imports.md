@@ -70,10 +70,52 @@ The paths below are relative to `/v1/workspaces/{workspaceId}/finance`. Keep the
 1. Post a JSON object with `sourceId` and either `csv` or a completed `uploadId` to `/accounts/{accountId}/imports/inspect`. The response includes the layout, suggested fields, account choices, source types and up to five samples with problems first. Inspection creates no job or activity. To check edits, send the same input with `format` and `mapping`. Read further pages of 100 errors using `?issueOffset=100`, then `?issueOffset=200` and so on. The total error count stays in `failed`. A supplied mapping replaces the suggestions. Positions start at 1. Zero or an omitted column leaves a field unmapped.
 2. Post the same input to `/accounts/{accountId}/imports`. A preview persists the mapped rows, their original values, line numbers and decisions. It changes no activity. You can omit the inspection call for known layouts. The four-row template produces four inserts.
 3. An **invalid** job blocks the whole file. Correct the listed lines and submit another preview. A broken quote can prevent parsing the rest of the file. Review the file layout when header or separator detection fails.
-4. Confirm a **preview** by posting to `/imports/{importId}/apply`. All revisions and the **applied** status commit together. The processed count moves from zero to the number of accepted rows, including duplicates. There is no asynchronous worker to start.
+4. Confirm a **preview** by posting to `/imports/{importId}/apply?version=N` with the latest `reviewVersion` as `N`. All revisions and the **applied** status commit together. The processed count moves from zero to the number of accepted rows, including duplicates. There is no asynchronous worker to start.
 5. After a timeout or restart read `/imports/{importId}` or the 50 most recent jobs from `/imports`. Retry a preview with the same ID. Replaying an applied job returns the recorded outcome. A **stale** preview means another apply or source change affected the decision. Preview the file again and review the changes.
 
 The preview, detail and apply responses accept `offset` and `limit` for row decisions. The default and largest page size is 500. Keep reading until the number of reviewed decisions reaches `counts.total`. For example, `GET /imports/{importId}?offset=500&limit=20` returns the next 20 decisions. The detail endpoint lists errors first. Preview creation and apply return file order. Pagination never changes the rows processed by an apply.
+
+### Review and discard a preview
+
+Use `GET /imports/{importId}?filter=unclassified&limit=20` to find rows without a classification. Use `uncategorized` for blank categories or `duplicates` for repeated rows. On a filtered page, `filteredTotal` is the number of matches. Each row has an absolute `position` for editing. In an unfiltered preview, add the row's zero-based index to `rowOffset`. The physical line number can differ from the position because of headers, quoted newlines and account filtering.
+
+Use `PUT /imports/{importId}/classification?version=N` with the position, line and classification. For example, a transaction on the first line after a header might have this correction.
+
+```json
+{
+  "position": 0,
+  "line": 2,
+  "correction": { "kind": "transfer", "category": "Savings", "reference": "move-42" }
+}
+```
+
+Only new and updated rows without a preserved manual correction are editable. Use `"reset": true` in place of `correction` to restore the file values. Omitted versions default to zero. An edit or a rule applied to a draft increments `reviewVersion`. Fetch the new preview after a conflict and check it before applying. A filter narrows the response only.
+
+Use `DELETE /imports/{importId}?version=N` to discard an invalid, stale or pending preview and its decisions. An applied import returns HTTP 409, even if all its rows were duplicates. Its rows can link to the current activity through `transactionId` and show the current classification in `current`. Original source values remain available.
+
+### Transaction rules
+
+A rule belongs to one account. Active rules run on new manual entries and statement previews according to their source setting. Lower priority numbers run first, followed by older rules on ties. The first applicable match wins. Description matching ignores case. Amount limits include the endpoints and use the absolute amount in account currency. Blank action fields keep the corresponding source values. A rule must set a classification, a category or both. Manual corrections take precedence. A rule cannot turn a sale with known cost basis into another kind.
+
+Use `POST /rules/test` to see the effect of one rule. Replace the example account ID with one from `GET /accounts`.
+
+```json
+{
+  "accountId": "a56c7ab8-f810-45d6-8ba7-41698a8d34ed",
+  "definition": {
+    "name": "Recurring savings", "priority": 100, "enabled": true,
+    "source": "import", "match": "starts_with", "pattern": "RECURRING TRANSFER TO SAVINGS",
+    "direction": "out", "minimum": null, "maximum": null,
+    "kind": "transfer", "category": "Savings"
+  }
+}
+```
+
+By default, the test uses the current activity source for that account. Add `importId` to test a saved preview or just the transactions whose latest revision came from that applied import. The result reports matched, protected and changed counts, up to five before-and-after examples and a token. A test leaves the database unchanged.
+
+- Send the same body to `POST /rules` to save the rule for future matches. To apply this rule directly to the tested records as well, add the returned token as `applyToken`. The server rechecks the selection and commits both changes together. If the matches have changed, repeat the test and review the result.
+- Read `GET /rules` for the selected views and data mode. Replace a rule with `PUT /rules/{ruleId}`, including its current `version` in the body. Set `enabled` to false to pause it. Use `DELETE /rules/{ruleId}?version=N` to remove it. Editing, pausing or deleting a rule leaves past results intact unless you explicitly apply a tested change.
+- `GET /accounts/{accountId}/categories` suggests up to 50 frequently used labels from current activity and saved rules. You can also enter a new category name.
 
 ### Upload a file in parts
 
@@ -110,8 +152,8 @@ Matching uses workspace, canonical account, source and external ID. Identical no
 
 Manual activity uses `POST /accounts/{accountId}/transactions` with the same fields in JSON, using `externalId` for the stable key. Retry with the same key and payload. A changed manual submission under an existing key returns a conflict.
 
-Use `GET /transactions/{entryId}` to inspect the applied source revisions. `PUT /transactions/{entryId}/classification` accepts a correction containing kind, category and reference. Changes to the source preserve this correction. Send `{"reset":true}` to restore the latest source classification.
+Use `GET /transactions/{entryId}` to inspect the applied source revisions. `PUT /transactions/{entryId}/classification` accepts a correction containing kind, category and reference. Changes to the source preserve this correction. Send `{"reset":true}` to remove the correction or rule result and restore the latest source classification.
 
 ## Verification
 
-With a freshly migrated disposable database and the test URLs from the [API guide](../README.md), run `go test -count=1 -v ./internal/finance`. The PostgreSQL suite checks inspection without persistence, scoped account filtering, preserving mapped source values, generated IDs, an injected failure during the final status update, a clean retry, duplicate and overlapping files, preserved corrections and cross-workspace denial. It also exercises invalid dates, currencies, malformed rows, line 502, multi-megabyte uploads, stale decisions on later pages, cancellation, expiry and manual retries.
+With a freshly migrated disposable database and the test URLs from the [API guide](../README.md), run `go test -count=1 -v ./internal/finance`. The PostgreSQL suite checks inspection without persistence, scoped account filtering, preserving mapped source values, generated IDs, an injected failure during the final status update, a clean retry, duplicate and overlapping files, preserved corrections and cross-workspace denial. It also exercises invalid dates, currencies, malformed rows, line 502, multi-megabyte uploads, stale decisions on later pages, cancellation, expiry, manual retries, preview deletion, rule priority, matching across pages and rollback of stale confirmations.

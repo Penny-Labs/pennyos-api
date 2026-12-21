@@ -50,8 +50,18 @@ From the sibling UI checkout, follow [the browser test prerequisites](https://gi
 - Separate examples cover a $100.00 card purchase followed by repayment, a $500.00 internal transfer, unknown sale basis and an amount of $9,007,199,254,740,993.45. See [finance tests](../internal/finance) and the [browser scenarios](https://github.com/Penny-Labs/pennyos-app/tree/main/tests).
 - Chromium checked overflow at 320, 390, 768 and 1440 CSS pixels. Keyboard checks included workspace selection, toggles, forms, financial links, supporting records and the table alternative to history. The navigation exposed one current page. A separate axe-core 4.14.1 scan of 13 screen states at 390 and 1440 pixels reported no violations. Passkey checks used a virtual Chromium authenticator. Physical passkeys, a human screen-reader session and other browser engines remain unverified.
 
+## Import review and chart checks
+
+For the schema 8 update, the UI suite passed 20 fixture tests and 18 paired scenarios. Run `yarn test:unit` in the UI checkout to check the amount calculations, statement ordering, missing prices and classification choices separately. The [import guide](imports.md) describes the PostgreSQL tests for review, deletion and rule matching.
+
+These additional checks used disposable workspaces and the production builds.
+
+- **Upgrade and recovery.** The schema 6 importer saved a rejected header, a rejected 501-row file, a pending transfer and an applied purchase. After migration to schema 7, a 684-row file was applied. On schema 8, removing both failed imports survived a reload. The older preview accepted a correction and applied successfully. The applied purchases were editable and their import history stayed protected. The 684 purchases at $2.35 plus the original $4.20 purchase produced $1,611.60 of spending. The transfer stayed separate.
+- **Categorization.** A second 684-row statement contained 76 transfers and 608 purchases. Two tested rules classified the transfers as savings and the purchases as dining. The result was $1,915.20 of spending at $3.15 per purchase, with no transactions left unclassified. Repeat imports preserved manual edits.
+- **Chart interaction.** Selecting a column and selecting a date in the table both opened the corresponding activity. A corrected statement supplied the latest price for that date. A missing holding left a gap. A change from $9,007,199,254,740,993.45 to $9,007,199,254,740,993.46 remained visible as one cent.
+
 ## Scope of this checkpoint
 
-Only manual records and the documented CSV format supply financial data. There is no bank synchronization, price feed, currency conversion, trading, invitation workflow or tax calculation. Each private workspace has one manager. The first reporting currency is USD. Dates, omitted values, unmatched movements and source coverage remain visible.
+Manual records and mapped statement files supply financial data. There is no bank synchronization, price feed, currency conversion, trading, invitation workflow or tax calculation. Each private workspace has one manager. The first reporting currency is USD. Dates, omitted values, unmatched movements and source coverage remain visible.
 
 These checks demonstrate local behavior on fictional data. They establish neither a production capacity target nor a retention policy for customer data. The next step for a tester is a [private installation and recovery rehearsal](deploy-and-test.md) with their own host, secrets and backups.
