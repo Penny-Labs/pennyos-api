@@ -1,0 +1,56 @@
+# Run with ./scripts/local-app.sh. Only the browser port is published.
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: pennyos
+      POSTGRES_USER: pennyos
+      POSTGRES_PASSWORD: ${LOCAL_APP_OWNER:?Missing owner password}
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pennyos", "-d", "pennyos"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    profiles: ["setup"]
+    image: pennyos-local-api:dev
+    pull_policy: never
+    environment:
+      PENNYOS_DATABASE_URL: postgres://pennyos:${LOCAL_APP_OWNER}@postgres:5432/pennyos?sslmode=disable
+    command: ["migrate", "up"]
+
+  api:
+    build: .
+    image: pennyos-local-api:dev
+    pull_policy: never
+    environment:
+      PENNYOS_DATABASE_URL: postgres://pennyos_runtime:${LOCAL_APP_RUNTIME:?Missing runtime password}@postgres:5432/pennyos?sslmode=disable
+      PENNYOS_SECRET_KEY: ${LOCAL_APP_KEY:?Missing encryption key}
+      PENNYOS_AUTH_ORIGIN: http://localhost:${PENNYOS_APP_PORT:-3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ui:
+    build: ../pennyos-app
+    environment:
+      NUXT_API_BASE_URL: http://api:8080
+      NUXT_PUBLIC_FIXTURES_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${PENNYOS_APP_PORT:-3000}:3000"
+    depends_on: [api]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/status').then(r => r.json()).then(r => process.exit(r.status === 'ready' ? 0 : 1))"
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  database:

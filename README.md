@@ -1,10 +1,28 @@
 # PennyOS API
 
-## Foundation decisions
+PennyOS manages private workspaces, accounts, manual valuations and statement imports. The [UI](https://github.com/Penny-Labs/pennyos-app) uses this [HTTP contract](api/openapi.yaml) for sign-in, settings, activity, portfolio and net worth. Personal is available immediately. Each workspace owner can enable Household and Business separately.
 
-PostgreSQL stores API data and tracks embedded SQL migrations. Run migrations explicitly before serving requests that depend on the schema. The API validates startup configuration and reports migration failures without including the database URL in the diagnostic.
+## Start the whole app with Docker
 
-The [HTTP contract](api/openapi.yaml) covers local sign-in, private workspaces, optional feature settings, and read-only fixture connections. Personal is available by default. A workspace owner can activate Household and Business independently. [Phase 1 scope](https://github.com/Penny-Labs/pennyos-api/issues/3)
+For a private test, place the two checkouts side by side as `pennyos-api` and `pennyos-app`. Use Bash, OpenSSL and Docker with Compose support for `up --wait`. Run these commands from `pennyos-api`.
+
+```sh
+./scripts/local-app.sh up
+./scripts/local-app.sh accounts create tester@example.test
+```
+
+Open [PennyOS](http://localhost:3000), choose **Set up account** and enter the one-time token from the second command. Choose a workspace name and password, enroll your authenticator, save the recovery codes privately and wait for the next code before signing in. Then [try the example statement](https://github.com/Penny-Labs/pennyos-app/blob/main/docs/first-workspace.md).
+
+The `pennyos-local` Compose project builds both images from source, configures PostgreSQL, applies migrations and waits for UI-to-API readiness. Only the UI port is published, on loopback. Set `PENNYOS_APP_PORT` before starting to change the port. Keep the browser hostname `localhost`. The API-only setup below uses a separate database.
+
+```sh
+./scripts/local-app.sh status
+./scripts/local-app.sh down
+```
+
+`down` keeps the `pennyos-local_database` volume. Preserve its matching `.pennyos-local/app.env` file, which holds the two database passwords and encryption key. Keep this file private. Running `up` again reuses both. Back up retained data before starting a newer checkout. For a lost authenticator, see [recovery](#local-sign-in). The equivalent operator command in this stack is `./scripts/local-app.sh accounts reset tester@example.test`.
+
+For a private Kubernetes deployment, follow the [installation, verification and recovery guide](docs/deploy-and-test.md). Review the [Phase 1–6 verification results](docs/verification.md) for tested paths and limitations.
 
 ## Run locally
 
@@ -78,7 +96,7 @@ Credential and protected connection changes require a verified passkey or passwo
 
 Use the [CSV import guide](docs/imports.md) to preview, validate and apply a supported statement or recover an interrupted import.
 
-The [financial records guide](docs/financial-records.md) explains account types, exact amounts, sources and dated statements. The [HTTP contract](api/openapi.yaml) lists request and response fields.
+The [financial records guide](docs/financial-records.md) explains account types, exact amounts, sources and dated statements. The [reports guide](docs/reports.md) covers cash flow, debt, portfolio, net worth and the treatment of incomplete history. The [HTTP contract](api/openapi.yaml) lists request and response fields.
 
 ## Named workspaces
 
@@ -88,7 +106,7 @@ Use the returned `workspaceId` in every workspace-specific path. Opening a works
 
 ## Local PostgreSQL and migrations
 
-The bundled PostgreSQL service uses disposable development credentials and publishes its port on loopback. `make db-start` prints the owner connection URL. To run the database setup and API separately with the default port:
+The bundled PostgreSQL service uses disposable development credentials and publishes its port on loopback. `make db-start` prints the owner connection URL. The following commands run the database setup and API separately with the default port, using the key from an earlier `make start`. For a new database, run `make start` once to generate and save the key.
 
 ```sh
 pennyos_migrator_url="$(make db-start)"
@@ -96,7 +114,8 @@ printf '%s\n' pennyos_runtime_local |
   PENNYOS_DATABASE_URL="$pennyos_migrator_url" go run ./cmd/api migrate provision-runtime
 PENNYOS_DATABASE_URL="$pennyos_migrator_url" make migrate-up
 export PENNYOS_DATABASE_URL='postgres://pennyos_runtime:pennyos_runtime_local@127.0.0.1:55432/pennyos?sslmode=disable'
-export PENNYOS_SECRET_KEY="$(openssl rand -hex 32)"
+# Supply the saved key for this database. Generate a key only on first use.
+export PENNYOS_SECRET_KEY="$(cat .pennyos-local/secret-key)"
 make run
 ```
 
@@ -128,7 +147,12 @@ printf '%s\n' pennyos_runtime_local |
     -e "PENNYOS_DATABASE_URL=$pennyos_migrator_url" pennyos-api:local migrate provision-runtime
 docker run --rm --network pennyos-container_default \
   -e "PENNYOS_DATABASE_URL=$pennyos_migrator_url" pennyos-api:local migrate up
-export PENNYOS_SECRET_KEY="$(openssl rand -hex 32)"
+# Keep this project’s key with its own database backups.
+mkdir -p .pennyos-local
+if [ ! -e .pennyos-local/container-key ]; then
+  (umask 077 && openssl rand -hex 32 > .pennyos-local/container-key)
+fi
+export PENNYOS_SECRET_KEY="$(cat .pennyos-local/container-key)"
 docker run --rm --network pennyos-container_default -p 127.0.0.1:8080:8080 \
   -e "PENNYOS_DATABASE_URL=$pennyos_runtime_url" -e PENNYOS_SECRET_KEY pennyos-api:local serve
 ```
@@ -151,7 +175,7 @@ GitHub Actions runs module tidiness, lint, and tests as separate jobs on pull re
 
 Other dependent jobs can download the artifact named by `needs.build.outputs.image_artifact` and use `docker load --input pennyos-api-image.tar` to restore the tag in `needs.build.outputs.image`.
 
-The test job checks readiness and two-user workspace isolation in PostgreSQL. Set `PENNYOS_TEST_DATABASE_URL` to the owner login for a fresh disposable database. Set `PENNYOS_TEST_RUNTIME_DATABASE_URL` to that database's `pennyos_runtime` URL and `PENNYOS_TEST_RUNTIME_PASSWORD` to the password in the runtime URL. Run `make integration-check` to check readiness before and after migration and exercise the authorization suite.
+The test job checks readiness and two-user workspace isolation in PostgreSQL. Set `PENNYOS_TEST_DATABASE_URL` to the owner login for a fresh disposable database. Set `PENNYOS_TEST_RUNTIME_DATABASE_URL` to that database's `pennyos_runtime` URL and `PENNYOS_TEST_RUNTIME_PASSWORD` to the password in the runtime URL. Run `make integration-check` to check readiness before and after migration and exercise the authorization, account, import, activity and valuation suites against PostgreSQL.
 
 Run `make help` to list the Make targets and what they do.
 
