@@ -90,3 +90,30 @@ func calendarDate(y, m, d string) string {
 	}
 	return date.Format(time.DateOnly)
 }
+
+func inferDateOrder(records []csvRecord, column int, label string) string {
+	key := csvKey(label)
+	switch {
+	case strings.Contains(key, "mmddyy"):
+		return "mdy"
+	case strings.Contains(key, "ddmmyy"):
+		return "dmy"
+	case strings.Contains(key, "yymmdd"):
+		return "ymd"
+	}
+	monthFirst, dayFirst := false, false
+	for _, row := range records {
+		value := row.cell(column)
+		mdy, dmy := statementDate(value, "mdy"), statementDate(value, "dmy")
+		monthFirst = monthFirst || mdy != "" && dmy == ""
+		dayFirst = dayFirst || dmy != "" && mdy == ""
+	}
+	switch {
+	case dayFirst && !monthFirst:
+		return "dmy"
+	case monthFirst && !dayFirst:
+		return "mdy"
+	default:
+		return ""
+	}
+}

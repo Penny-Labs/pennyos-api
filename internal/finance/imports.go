@@ -14,12 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-const (
-	csvHeader = "external_id,date,description,amount,currency,kind,category,reference,basis"
-	maxRows   = 500
-	maxCSV    = 512 * 1024
-)
-
 type importRow struct {
 	Line      int       `json:"line"`
 	Original  entryData `json:"original"`

@@ -67,6 +67,29 @@ func moneyParts(raw, currency string) (number string, negative bool, problem str
 	return strings.TrimSpace(parts[2]), negative, ""
 }
 
+// A single separator before three digits could be grouping or extra precision.
+// Only infer a decimal mark from unambiguous cents elsewhere in the statement.
+func inferDecimal(records []csvRecord, columns []int, currency string) string {
+	mark := ""
+	for _, row := range records {
+		for _, col := range columns {
+			if col == 0 {
+				continue
+			}
+			s, _, _ := moneyParts(row.cell(col), currency)
+			i := strings.LastIndexAny(s, ".,")
+			if i < 0 || len(s)-i > 3 || !digits(s[i+1:]) {
+				continue
+			}
+			if mark != "" && mark != s[i:i+1] {
+				return ""
+			}
+			mark = s[i : i+1]
+		}
+	}
+	return mark
+}
+
 func ungroup(whole string) string {
 	i := strings.IndexAny(whole, "., '")
 	if i < 0 {
@@ -129,4 +152,23 @@ func statementMoney(raw, currency, mark string, minor bool) (string, string) {
 		return "", "Use at most 16 whole digits and two decimal places."
 	}
 	return value, ""
+}
+
+func direction(value, inflow, outflow string) int {
+	s := strings.TrimSpace(value)
+	switch {
+	case s == "":
+		return 0
+	case strings.EqualFold(s, strings.TrimSpace(inflow)):
+		return 1
+	case strings.EqualFold(s, strings.TrimSpace(outflow)):
+		return -1
+	}
+	switch strings.ToLower(s) {
+	case "credit", "cr", "c", "in", "inflow", "deposit", "money in", "paid in", "+", "crédit", "crédito", "haben":
+		return 1
+	case "debit", "dr", "d", "out", "outflow", "withdrawal", "money out", "paid out", "-", "débit", "débito", "soll":
+		return -1
+	}
+	return 0
 }
