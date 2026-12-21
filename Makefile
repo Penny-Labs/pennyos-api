@@ -2,7 +2,7 @@ API_COMMAND := go run ./cmd/api
 DB_START_COMMAND := ./scripts/start-postgres.sh
 IMG ?= pennyos-api:local
 
-.PHONY: build docker-build run start db-start vet test contract-check integration-check e2e-test check migrate-up help
+.PHONY: build docker-build run start app-up app-status app-down db-start vet test contract-check integration-check e2e-test check migrate-up help
 
 build: ## Build the API binary
 	go build -o bin/pennyos-api ./cmd/api
@@ -15,6 +15,15 @@ run: ## Run the API with the current configuration
 
 start: ## Start local PostgreSQL, apply migrations, and run the API
 	./scripts/start-api.sh
+
+app-up: ## Build and start the local UI, API, and PostgreSQL
+	./scripts/local-app.sh up
+
+app-status: ## Show the local app containers and their status
+	./scripts/local-app.sh status
+
+app-down: ## Stop and remove the local app containers, keeping data and credentials
+	./scripts/local-app.sh down
 
 db-start: ## Start local PostgreSQL and print its connection URL
 	@$(DB_START_COMMAND)

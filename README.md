@@ -15,10 +15,13 @@ Open [PennyOS](http://localhost:3000), choose **Set up account** and enter the o
 
 The `pennyos-local` Compose project builds both images from source, configures PostgreSQL, applies migrations and waits for UI-to-API readiness. Only the UI port is published, on loopback. Set `PENNYOS_APP_PORT` before starting to change the port. Keep the browser hostname `localhost`. The API-only setup below uses a separate database.
 
-```sh
-./scripts/local-app.sh status
-./scripts/local-app.sh down
-```
+If you have Make installed, these shortcuts run the same script from the API checkout.
+
+| Task | Make shortcut | Script |
+| --- | --- | --- |
+| Start or resume the full app | `make app-up` | `./scripts/local-app.sh up` |
+| Check container status | `make app-status` | `./scripts/local-app.sh status` |
+| Stop the app and keep your data | `make app-down` | `./scripts/local-app.sh down` |
 
 `down` keeps the `pennyos-local_database` volume. Preserve its matching `.pennyos-local/app.env` file, which holds the two database passwords and encryption key. Keep this file private. Running `up` again reuses both. Back up retained data before starting a newer checkout. For a lost authenticator, see [recovery](#local-sign-in). The equivalent operator command in this stack is `./scripts/local-app.sh accounts reset tester@example.test`.
 
