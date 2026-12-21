@@ -1375,6 +1375,10 @@ components:
         category: { type: string }
         reference: { type: string }
         basis: { type: [string, "null"] }
+        memo: { type: string }
+        debit: { type: string }
+        credit: { type: string }
+        direction: { type: string }
     Entry:
       allOf:
         - $ref: "#/components/schemas/Classification"
@@ -1414,6 +1418,53 @@ components:
       properties:
         sourceId: { type: string, format: uuid }
         csv: { type: string, maxLength: 524288, description: Up to 512 KiB and 500 rows. See the import guide. }
+        format: { $ref: "#/components/schemas/CSVFormat" }
+        mapping: { $ref: "#/components/schemas/CSVMapping" }
+    CSVFormat:
+      type: object
+      additionalProperties: false
+      description: Omit to detect the separator, header and statement start. Line numbers refer to the original file.
+      properties:
+        delimiter: { type: string, maxLength: 1, description: Single separator character or empty for detection }
+        quote: { type: string, enum: ["", '"', "'", none], description: Defaults to double quotes }
+        firstLine: { type: integer, minimum: 0, description: First line including a header if present. Zero detects the start }
+        lastLine: { type: integer, minimum: 0, description: Last line to include. Zero reads to the end }
+        header: { type: string, enum: ["", present, absent], description: Empty detects the header }
+    CSVKindRule:
+      type: object
+      required: [value, kind]
+      properties:
+        value: { type: string, description: Exact source label after trimming whitespace }
+        kind: { type: string, description: A supported classification or empty to use the fallback }
+    CSVMapping:
+      type: object
+      additionalProperties: false
+      description: An explicit mapping replaces suggestions. Columns start at 1. Zero or omitted fields are unused. Map a date, a description or fallback and either one amount or money out and in.
+      properties:
+        date: { type: integer, minimum: 0, maximum: 256, description: Effective date }
+        description: { type: integer, minimum: 0, maximum: 256, description: Payee or description }
+        memo: { type: integer, minimum: 0, maximum: 256, description: Additional text appended to the description }
+        amount: { type: integer, minimum: 0, maximum: 256, description: Single amount column }
+        debit: { type: integer, minimum: 0, maximum: 256, description: Money out }
+        credit: { type: integer, minimum: 0, maximum: 256, description: Money in }
+        direction: { type: integer, minimum: 0, maximum: 256, description: Inflow or outflow label for an amount column }
+        currency: { type: integer, minimum: 0, maximum: 256, description: Must match the account currency }
+        externalId: { type: integer, minimum: 0, maximum: 256, description: Stable source transaction ID. Omit to generate repeatable IDs }
+        category: { type: integer, minimum: 0, maximum: 256, description: Source category }
+        kind: { type: integer, minimum: 0, maximum: 256, description: Source classification }
+        reference: { type: integer, minimum: 0, maximum: 256, description: Matching reference }
+        basis: { type: integer, minimum: 0, maximum: 256, description: Cost basis for a sale }
+        account: { type: integer, minimum: 0, maximum: 256, description: Source account to filter on }
+        accountValue: { type: string, description: Select one source account when several are present }
+        dateOrder: { type: string, enum: ["", mdy, dmy, ymd, excel, unix, unix_ms] }
+        decimalMark: { type: string, enum: ["", ".", ","] }
+        invert: { type: boolean, description: Reverse signs on a single signed amount }
+        minorUnits: { type: boolean, description: Amounts and basis are integer cents }
+        inflowValue: { type: string, description: Custom money in label for the direction column }
+        outflowValue: { type: string, description: Custom money out label for the direction column }
+        kindRules: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/CSVKindRule" } }
+        defaultKind: { type: string, description: Use a supported kind or by_sign when a row has no known kind. Defaults to unclassified }
+        fallbackDescription: { type: string, maxLength: 240 }
     ImportJob:
       type: object
       required: [id, accountId, sourceId, createdAt, appliedAt, status, counts]

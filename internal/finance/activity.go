@@ -25,11 +25,21 @@ type entryData struct {
 	Basis *string `json:"basis"`
 }
 
+// Only mapped source values are retained with a revision. Older imports and
+// manual entries have a single amount and no statement-specific fields.
+type sourceEntry struct {
+	entryData
+	Memo      string `json:"memo,omitempty"`
+	Debit     string `json:"debit,omitempty"`
+	Credit    string `json:"credit,omitempty"`
+	Direction string `json:"direction,omitempty"`
+}
+
 type revision struct {
-	Revision   int       `json:"revision"`
-	ImportID   string    `json:"importId,omitempty"`
-	ObservedAt time.Time `json:"observedAt"`
-	Original   entryData `json:"original"`
+	Revision   int         `json:"revision"`
+	ImportID   string      `json:"importId,omitempty"`
+	ObservedAt time.Time   `json:"observedAt"`
+	Original   sourceEntry `json:"original"`
 }
 
 type transaction struct {
@@ -196,7 +206,7 @@ func addTransaction(s *scope, r *http.Request) (any, error) {
 	if src == "" {
 		return nil, invalid("activity_unsupported")
 	}
-	row := importRow{Original: input, Entry: input}
+	row := importRow{Original: sourceEntry{entryData: input}, Entry: input}
 	if msg := row.Entry.normalize(a.Currency, s.today); msg != "" {
 		return nil, invalid("invalid_transaction")
 	}

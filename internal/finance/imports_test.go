@@ -30,7 +30,7 @@ func TestCSVContract(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			rows := parseCSV(tc.data, "USD", "2026-04-30")
+			_, rows := (importInput{CSV: tc.data}).prepare("USD", "2026-04-30")
 			if got := countRows(rows).Failed; got != tc.failed {
 				t.Fatalf("got %d errors, want %d", got, tc.failed)
 			}

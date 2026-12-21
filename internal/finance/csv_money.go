@@ -172,3 +172,73 @@ func direction(value, inflow, outflow string) int {
 	}
 	return 0
 }
+
+func (m csvMapping) signedAmount(raw sourceEntry, currency string) (string, string) {
+	parse := func(s string) (string, string) {
+		return statementMoney(s, currency, m.DecimalMark, m.MinorUnits)
+	}
+	if m.Amount != 0 {
+		value, err := parse(raw.Amount)
+		if err != "" {
+			return "", err
+		}
+		if m.Direction != 0 {
+			switch direction(raw.Direction, m.InflowValue, m.OutflowValue) {
+			case 0:
+				return "", "Choose the labels that mean money in and money out."
+			case -1:
+				return negativeAmount(value), ""
+			case 1:
+				if strings.HasPrefix(value, "-") {
+					return "", "A negative amount conflicts with the money in label."
+				}
+			}
+		}
+		if m.Invert {
+			if strings.HasPrefix(value, "-") {
+				return value[1:], ""
+			}
+			return negativeAmount(value), ""
+		}
+		return value, ""
+	}
+
+	// Banks use either blanks or zeroes on the unused side. A negative
+	// debit is already signed. Two nonzero values cannot be netted safely.
+	split := func(s string) (string, string) {
+		switch strings.TrimSpace(s) {
+		case "", "-", "—":
+			return "", ""
+		}
+		return parse(s)
+	}
+	debit, err := split(raw.Debit)
+	if err != "" {
+		return "", "Check money out. " + err
+	}
+	credit, err := split(raw.Credit)
+	if err != "" {
+		return "", "Check money in. " + err
+	}
+	switch {
+	case debit == "" && credit == "":
+		return "", "Enter a value for money out or money in."
+	case debit != "" && debit != "0.00" && credit != "" && credit != "0.00":
+		return "", "Both money out and money in have a value. Use one per transaction."
+	case strings.HasPrefix(credit, "-"):
+		return "", "A negative amount conflicts with the money in column."
+	case debit != "" && debit != "0.00":
+		return negativeAmount(debit), ""
+	case credit != "":
+		return credit, ""
+	default:
+		return debit, ""
+	}
+}
+
+func negativeAmount(value string) string {
+	if value == "0.00" || strings.HasPrefix(value, "-") {
+		return value
+	}
+	return "-" + value
+}

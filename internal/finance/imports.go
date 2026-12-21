@@ -1,27 +1,22 @@
 package finance
 
 import (
-	"encoding/csv"
-	"errors"
-	"io"
 	"net/http"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 )
 
 type importRow struct {
-	Line      int       `json:"line"`
-	Original  entryData `json:"original"`
-	Entry     entryData `json:"entry"`
-	Action    string    `json:"action"`
-	Error     string    `json:"error,omitempty"`
-	Preserved bool      `json:"preserved"`
-	Previous  int       `json:"previousRevision"`
+	Line      int         `json:"line"`
+	Original  sourceEntry `json:"original"`
+	Entry     entryData   `json:"entry"`
+	Action    string      `json:"action"`
+	Error     string      `json:"error,omitempty"`
+	Preserved bool        `json:"preserved"`
+	Previous  int         `json:"previousRevision"`
 }
 
 type counts struct {
@@ -47,64 +42,6 @@ type importJob struct {
 
 func invalidCSV(line int, message string) []importRow {
 	return []importRow{{Line: line, Action: "error", Error: message}}
-}
-
-func parseCSV(data, currency, today string) []importRow {
-	if len(data) > maxCSV {
-		return invalidCSV(1, "Use a file of at most 512 KiB.")
-	}
-	if !utf8.ValidString(data) || strings.ContainsRune(data, 0) {
-		return invalidCSV(1, "Use a UTF-8 CSV without null characters.")
-	}
-	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(data, "\ufeff")))
-	reader.FieldsPerRecord = -1
-	header, err := reader.Read()
-	if err != nil || !slices.Equal(header, strings.Split(csvHeader, ",")) {
-		return invalidCSV(1, "Use exactly these columns in order: "+csvHeader)
-	}
-	rows := []importRow{}
-	seen := map[string]bool{}
-	for {
-		fields, err := reader.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			var parse *csv.ParseError
-			line := len(rows) + 2
-			if errors.As(err, &parse) {
-				line = parse.Line
-			}
-			return append(rows, invalidCSV(line, "Check CSV quoting. Enclose descriptions containing commas in double quotes.")...)
-		}
-		line, _ := reader.FieldPos(0)
-		if len(rows) >= maxRows {
-			return invalidCSV(line, "Split the file into at most 500 data rows per import.")
-		}
-		if len(fields) != 9 {
-			rows = append(rows, invalidCSV(line, "Expected 9 columns. Keep empty fields and the separating commas.")...)
-			continue
-		}
-		raw := entryData{ExternalID: fields[0], Date: fields[1], Description: fields[2], Amount: fields[3], Currency: fields[4],
-			classification: classification{Kind: fields[5], Category: fields[6], Reference: fields[7]}}
-		if fields[8] != "" {
-			raw.Basis = &fields[8]
-		}
-		row := importRow{Line: line, Original: raw, Entry: raw}
-		row.Error = row.Entry.normalize(currency, today)
-		if row.Error == "" && seen[row.Entry.ExternalID] {
-			row.Error = "Use each external_id only once within a file."
-		}
-		if row.Error != "" {
-			row.Action = "error"
-		}
-		seen[row.Entry.ExternalID] = true
-		rows = append(rows, row)
-	}
-	if len(rows) == 0 {
-		return invalidCSV(2, "Add at least one transaction below the header.")
-	}
-	return rows
 }
 
 func countRows(rows []importRow) counts {
@@ -172,22 +109,28 @@ func (s *scope) plan(accountID, src string, rows []importRow) error {
 	return existing.Err()
 }
 
-func previewImport(s *scope, r *http.Request) (any, error) {
+func readStatement(s *scope, r *http.Request) (*account, importInput, error) {
 	a, err := s.account(chi.URLParam(r, "accountId"))
 	if err != nil {
-		return nil, err
+		return nil, importInput{}, err
 	}
-	input, err := read[struct {
-		SourceID string `json:"sourceId"`
-		CSV      string `json:"csv"`
-	}](r)
+	input, err := read[importInput](r)
+	if err != nil {
+		return nil, input, err
+	}
+	if input.SourceID == "" || input.SourceID != a.authority("activity") {
+		return nil, input, invalid("activity_source_required")
+	}
+	return a, input, nil
+}
+
+func previewImport(s *scope, r *http.Request) (any, error) {
+	a, input, err := readStatement(s, r)
 	if err != nil {
 		return nil, err
 	}
-	if input.SourceID == "" || input.SourceID != a.authority("activity") {
-		return nil, invalid("activity_source_required")
-	}
-	job := importJob{AccountID: a.ID, SourceID: input.SourceID, Status: "preview", Rows: parseCSV(input.CSV, a.Currency, s.today)}
+	_, rows := input.prepare(a.Currency, s.today)
+	job := importJob{AccountID: a.ID, SourceID: input.SourceID, Status: "preview", Rows: rows}
 	if err := s.plan(a.ID, job.SourceID, job.Rows); err != nil {
 		return nil, err
 	}
