@@ -195,6 +195,73 @@ func TestCSVWholeFileInferenceAndGeneratedIDs(t *testing.T) {
 	}
 }
 
+func TestCSVInspectMapAndApply(t *testing.T) {
+	f := newFixture(t)
+	account := f.open("bank", "120")
+	path := "accounts/" + account.ID + "/imports"
+	const header = "Statement for April\r\nAccount|Posted Date|Merchant|Notes|Money Out|Money In|Category|Account secret\r\n"
+	const shop = "Main|04/08/26|Store|\"Main\nStreet\"|12.5||Food|private-value\r\n"
+	const other = "Savings|04/21/26|Other bank||0|250|Salary|other-secret\r\n"
+	input := importInput{SourceID: account.authority("activity"), CSV: header + shop + other + shop}
+	inspect := func() csvInspection {
+		return decode[csvInspection](t, f.request("POST", path+"/inspect", input, 200))
+	}
+	preview := func() importJob {
+		return decode[importJob](t, f.request("POST", path, input, 201))
+	}
+	for _, hidden := range []*fixture{newFixture(t), f.anotherWorkspace(), f.with("mode=fixture")} {
+		hidden.request("POST", path+"/inspect", input, 404)
+		hidden.request("POST", path, input, 404)
+	}
+	f.request("POST", path+"/inspect", object{"sourceId": account.ID, "csv": input.CSV}, 400)
+	check := inspect()
+	if check.Failed == 0 || len(check.Accounts) != 2 || check.Format.FirstLine != 2 || check.Mapping.Account != 1 || check.Mapping.Debit != 5 || check.Mapping.Credit != 6 {
+		t.Fatalf("expected an account choice, got %+v", check)
+	}
+	check.Mapping.AccountValue = "Main"
+	check.Mapping.DateOrder = "mdy"
+	check.Mapping.Memo = 4
+	check.Mapping.DefaultKind = "by_sign"
+	input.Format, input.Mapping = check.Format, &check.Mapping
+	mapped := inspect()
+	if mapped.Failed != 0 || mapped.Total != 2 || mapped.Skipped != 1 || mapped.Columns[5].Example != "" || len(mapped.Samples) != 2 || mapped.Samples[0].Entry.Amount != "-12.50" || mapped.Samples[0].Entry.Kind != "expense" || mapped.Samples[1].Line != 6 {
+		t.Fatalf("bad sample %+v", mapped)
+	}
+	if len(decode[[]importJob](t, f.request("GET", "imports", nil, 200))) != 0 || len(f.entries(account)) != 0 {
+		t.Fatal("inspection wrote durable data")
+	}
+	job := preview()
+	if job.Counts.Insert != 2 || len(f.entries(account)) != 0 || !reflect.DeepEqual(job.Rows[0].Entry, mapped.Samples[0].Entry) {
+		t.Fatalf("unexpected preview %+v", job)
+	}
+	saved := string(f.request("GET", "imports/"+job.ID, nil, 200))
+	for _, excluded := range []string{"private-value", "other-secret", "Other bank", "Savings"} {
+		if strings.Contains(saved, excluded) {
+			t.Fatal("retained an unmapped field or skipped row")
+		}
+	}
+	if done := f.apply(job); done.Status != "applied" || done.Counts.Processed != 2 {
+		t.Fatal("failed apply")
+	}
+	entries := f.entries(account)
+	if len(entries) != 2 || entries[0].Entry.ExternalID == entries[1].Entry.ExternalID {
+		t.Fatal("lost a repeated purchase")
+	}
+	tx := decode[transaction](t, f.request("GET", "transactions/"+entries[0].ID, nil, 200))
+	original := tx.History[0].Original
+	if original.Debit != "12.5" || original.Memo != "Main\nStreet" || original.Date != "04/08/26" || original.ExternalID != "" ||
+		tx.Entry.Description != "Store Main Street" || tx.Entry.Category != "Food" || tx.Entry.Currency != "USD" || tx.Entry.Date != "2026-04-08" {
+		t.Fatalf("lost raw or mapped values %+v", tx)
+	}
+	if replay := f.apply(preview()); replay.Counts.Duplicates != 2 || len(f.entries(account)) != 2 {
+		t.Fatal("generated IDs duplicated activity")
+	}
+	input.CSV = header + shop + "Savings|bad row"
+	if invalid := preview(); invalid.Status != "invalid" || invalid.Rows[1].Line != 5 {
+		t.Fatal("filter hid malformed row")
+	}
+}
+
 func TestCSVAlternateFormatRevision(t *testing.T) {
 	f := newFixture(t)
 	a := f.open("brokerage", "0")
@@ -214,6 +281,15 @@ func TestCSVAlternateFormatRevision(t *testing.T) {
 	entries := f.entries(a)
 	if len(entries) != 1 || entries[0].Entry.Amount != "135.50" || entries[0].Entry.Kind != "sale" || entries[0].Entry.Reference != "R1" || *entries[0].Entry.Basis != "100.00" {
 		t.Fatalf("incorrect mapping %+v", entries)
+	}
+}
+
+func TestCSVReportsAllBadLines(t *testing.T) {
+	file := "Posted,Name,Amount\n2026-04-01,Store,3.50\n" + strings.Repeat("2026-04-01,Shop,not-money\n", 8)
+	check, rows := (importInput{CSV: file}).prepare("USD", statementToday)
+	check.summarize(rows)
+	if check.Total != 9 || check.Failed != 8 || len(check.Issues) != 8 || check.Issues[7].Line != 10 || len(check.Samples) != 5 || check.Samples[0].Line != 3 {
+		t.Fatalf("incomplete statement diagnostics %+v", check)
 	}
 }
 

@@ -944,6 +944,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Transaction" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/imports/inspect:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: inspectImport
+      summary: Detect the statement layout and check the proposed mapping without saving records
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImportInput" }
+      responses:
+        "200":
+          description: Detected columns and sample transactions, with any validation errors first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CSVInspection" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/imports:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -1465,6 +1487,48 @@ components:
         kindRules: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/CSVKindRule" } }
         defaultKind: { type: string, description: Use a supported kind or by_sign when a row has no known kind. Defaults to unclassified }
         fallbackDescription: { type: string, maxLength: 240 }
+    CSVInspection:
+      type: object
+      required: [format, columns, standard, mapping, accounts, skipped, total, failed, unclassified, samples]
+      properties:
+        format: { $ref: "#/components/schemas/CSVFormat" }
+        standard: { type: boolean, description: Matches the original PennyOS header }
+        columns:
+          type: array
+          items:
+            type: object
+            required: [label, example]
+            properties:
+              label: { type: string }
+              example: { type: string }
+        mapping: { $ref: "#/components/schemas/CSVMapping" }
+        accounts: { type: array, items: { type: string } }
+        types: { type: array, items: { $ref: "#/components/schemas/CSVKindRule" } }
+        skipped: { type: integer, description: Transactions belonging to other accounts }
+        total: { type: integer }
+        failed: { type: integer }
+        unclassified: { type: integer }
+        issues:
+          type: array
+          description: All errors with the original physical line numbers
+          items:
+            type: object
+            required: [line, message]
+            properties:
+              line: { type: integer }
+              message: { type: string }
+        samples:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            required: [line, action, original, entry]
+            properties:
+              line: { type: integer }
+              action: { type: string, enum: [ready, error] }
+              original: { $ref: "#/components/schemas/RawEntry" }
+              entry: { $ref: "#/components/schemas/RawEntry" }
+              error: { type: string }
     ImportJob:
       type: object
       required: [id, accountId, sourceId, createdAt, appliedAt, status, counts]

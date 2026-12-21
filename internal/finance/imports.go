@@ -124,6 +124,42 @@ func readStatement(s *scope, r *http.Request) (*account, importInput, error) {
 	return a, input, nil
 }
 
+func inspectImport(s *scope, r *http.Request) (any, error) {
+	a, input, err := readStatement(s, r)
+	if err != nil {
+		return nil, err
+	}
+	check, rows := input.prepare(a.Currency, s.today)
+	check.summarize(rows)
+	return check, nil
+}
+
+// Keep the sample small, with errors first. Include all affected lines
+// separately so a file can be fixed in one pass without storing a preview.
+func (c *csvInspection) summarize(rows []importRow) {
+	c.Total = len(rows)
+	const sampleSize = 5
+	for _, row := range rows {
+		if row.Error != "" {
+			c.Issues = append(c.Issues, csvIssue{Line: row.Line, Message: row.Error})
+			if len(c.Samples) < sampleSize {
+				c.Samples = append(c.Samples, row)
+			}
+		} else if row.Entry.Kind == "unclassified" {
+			c.Unclassified++
+		}
+	}
+	c.Failed = len(c.Issues)
+	for _, row := range rows {
+		if len(c.Samples) == sampleSize {
+			break
+		}
+		if row.Error == "" {
+			c.Samples = append(c.Samples, row)
+		}
+	}
+}
+
 func previewImport(s *scope, r *http.Request) (any, error) {
 	a, input, err := readStatement(s, r)
 	if err != nil {
