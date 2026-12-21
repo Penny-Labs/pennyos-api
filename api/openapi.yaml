@@ -1070,6 +1070,26 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Business" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/activity:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: getActivity
+      summary: Reconcile dated activity, categories and outstanding debt in the selected views
+      security: [{ session: [] }]
+      parameters:
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/Through"
+        - $ref: "#/components/parameters/Accounts"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActivityReport" }
+        default: { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     session:
@@ -1077,6 +1097,21 @@ components:
       in: cookie
       name: pennyos_session
   parameters:
+    From:
+      in: query
+      name: from
+      description: Inclusive UTC date. Defaults to the first day of the month containing through.
+      schema: { type: string, format: date }
+    Through:
+      in: query
+      name: through
+      description: Inclusive UTC date. Defaults to today and cannot be in the future.
+      schema: { type: string, format: date }
+    Accounts:
+      in: query
+      name: accounts
+      description: Comma-separated account IDs. All must belong to the selected views. Omit for all.
+      schema: { type: string }
     BusinessID:
       name: businessId
       in: path
@@ -1137,6 +1172,87 @@ components:
         type: "string"
         format: "uuid"
   schemas:
+    ReportPeriod:
+      type: object
+      required: [from, through, currency, mode, views, accountIds]
+      properties:
+        from: { type: string, format: date }
+        through: { type: string, format: date }
+        currency: { type: string, enum: [USD] }
+        mode: { type: string, enum: [actual, fixture] }
+        views: { type: array, items: { type: string } }
+        accountIds: { type: array, items: { type: string, format: uuid } }
+    FlowTotals:
+      type: object
+      required: [income, spending, net, proceeds, knownGain, distributions, unknownBasis, records, uncertain, unmatched, noActivity, stale, excluded, unsupportedFx, latest]
+      properties:
+        income: { type: string, pattern: '^-?[0-9]+\.[0-9]{2}$' }
+        spending: { type: string, pattern: '^-?[0-9]+\.[0-9]{2}$' }
+        net: { type: string, pattern: '^-?[0-9]+\.[0-9]{2}$' }
+        proceeds: { type: string, pattern: '^-?[0-9]+\.[0-9]{2}$' }
+        knownGain: { $ref: "#/components/schemas/Cash" }
+        distributions: { type: string, pattern: '^-?[0-9]+\.[0-9]{2}$' }
+        unknownBasis: { type: integer }
+        records: { type: integer }
+        uncertain: { type: integer }
+        unmatched: { type: integer }
+        noActivity: { type: integer }
+        stale: { type: integer }
+        excluded: { type: integer }
+        unsupportedFx: { type: integer }
+        latest: { type: string }
+    FlowRecord:
+      allOf:
+        - $ref: "#/components/schemas/Transaction"
+        - type: object
+          required: [treatment, contribution, gain]
+          properties:
+            treatment: { type: string, enum: [income, spending, proceeds, distribution, investment, movement, uncertain, excluded, unsupported_fx] }
+            contribution: { $ref: "#/components/schemas/Cash" }
+            gain: { $ref: "#/components/schemas/Cash" }
+            match: { type: string, enum: [matched, unmatched, ambiguous] }
+            counterpart: { type: string, format: uuid }
+    CategoryTotal:
+      type: object
+      required: [treatment, category, amount, count]
+      properties:
+        treatment: { type: string, enum: [income, spending] }
+        category: { type: string }
+        amount: { type: string, pattern: '^-?[0-9]+\.[0-9]{2}$' }
+        count: { type: integer }
+    ActivityCoverage:
+      type: object
+      required: [accountId, sourceId, count, first, latest, stale]
+      properties:
+        accountId: { type: string, format: uuid }
+        sourceId: { type: string, format: uuid }
+        omitted: { type: string, enum: [excluded, unsupported_fx] }
+        count: { type: integer }
+        first: { type: string }
+        latest: { type: string }
+        stale: { type: boolean }
+    DebtRecord:
+      type: object
+      required: [accountId, owed, effective, stale, payments]
+      properties:
+        accountId: { type: string, format: uuid }
+        omitted: { type: string, enum: [excluded, unsupported_fx, missing] }
+        owed: { $ref: "#/components/schemas/Cash" }
+        effective: { type: string }
+        stale: { type: boolean }
+        embeddedIn: { type: string, format: uuid }
+        payments: { type: array, items: { type: string, format: uuid } }
+    ActivityReport:
+      type: object
+      required: [period, totals, categories, records, coverage, debts, grossDebt]
+      properties:
+        period: { $ref: "#/components/schemas/ReportPeriod" }
+        totals: { $ref: "#/components/schemas/FlowTotals" }
+        categories: { type: array, items: { $ref: "#/components/schemas/CategoryTotal" } }
+        records: { type: array, items: { $ref: "#/components/schemas/FlowRecord" } }
+        coverage: { type: array, items: { $ref: "#/components/schemas/ActivityCoverage" } }
+        debts: { type: array, items: { $ref: "#/components/schemas/DebtRecord" } }
+        grossDebt: { $ref: "#/components/schemas/Cash" }
     BusinessInput:
       type: object
       required: [name]
