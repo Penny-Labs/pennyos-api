@@ -1,6 +1,7 @@
 package finance
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -290,6 +291,24 @@ func TestCSVReportsAllBadLines(t *testing.T) {
 	check.summarize(rows)
 	if check.Total != 9 || check.Failed != 8 || len(check.Issues) != 8 || check.Issues[7].Line != 10 || len(check.Samples) != 5 || check.Samples[0].Line != 3 {
 		t.Fatalf("incomplete statement diagnostics %+v", check)
+	}
+}
+
+func TestCSVDocumentedStatement(t *testing.T) {
+	data, err := os.ReadFile("../../docs/examples/statement.csv")
+	check(t, err)
+	input := importInput{CSV: string(data)}
+	view, _ := input.prepare("USD", statementToday)
+	m := view.Mapping
+	m.AccountValue = "Everyday"
+	m.Memo = 7
+	m.KindRules = []csvKindRule{{Value: "Purchase", Kind: "expense"}, {Value: "Payroll", Kind: "income"}}
+	input.Format, input.Mapping = view.Format, &m
+	view, rows := input.prepare("USD", statementToday)
+	if view.Skipped != 1 || len(rows) != 2 || countRows(rows).Failed != 0 || view.Mapping.DateOrder != "dmy" || view.Mapping.DecimalMark != "," ||
+		rows[0].Entry.Description != "Maple Grocer Market Street" || rows[0].Entry.Kind != "expense" || rows[0].Entry.Amount != "-43.27" ||
+		rows[1].Entry.Description != "North Works April" || rows[1].Entry.Kind != "income" || rows[1].Entry.Amount != "1250.00" {
+		t.Fatalf("walkthrough doesn't match the sample %+v", rows)
 	}
 }
 

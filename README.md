@@ -97,7 +97,7 @@ Credential and protected connection changes require a verified passkey or passwo
 
 ## Financial records
 
-Use the [CSV import guide](docs/imports.md) to preview, validate and apply a supported statement or recover an interrupted import.
+Use the [CSV import guide](docs/imports.md) to map a bank or card export, preview the transactions and check for duplicates before applying. Try the [sample bank export](docs/examples/statement.csv) with a USD sample account.
 
 The [financial records guide](docs/financial-records.md) explains account types, exact amounts, sources and dated statements. The [reports guide](docs/reports.md) covers cash flow, debt, portfolio, net worth and the treatment of incomplete history. The [HTTP contract](api/openapi.yaml) lists request and response fields.
 
