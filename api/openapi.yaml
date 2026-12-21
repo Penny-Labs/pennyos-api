@@ -1016,6 +1016,60 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ImportJob" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/businesses:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: listBusinesses
+      summary: Read business contexts after explicit activation
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Business" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createBusiness
+      summary: Create a named business view
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BusinessInput" }
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Business" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/businesses/{businessId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/BusinessID"
+    put:
+      operationId: editBusiness
+      summary: Update the business name or known ownership percentage
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BusinessInput" }
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Business" }
+        default: { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     session:
@@ -1023,6 +1077,11 @@ components:
       in: cookie
       name: pennyos_session
   parameters:
+    BusinessID:
+      name: businessId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     EntryID:
       name: entryId
       in: path
@@ -1040,7 +1099,7 @@ components:
     Views:
       name: views
       in: query
-      description: Comma-separated selected contexts. Defaults to Personal.
+      description: Comma-separated personal, household or authorized business IDs. Optional contexts must be enabled.
       schema: { type: string, default: personal }
     AccountID:
       name: accountId
@@ -1078,6 +1137,16 @@ components:
         type: "string"
         format: "uuid"
   schemas:
+    BusinessInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        ownershipPercent: { type: [string, "null"], description: Percentage from 0 to 100 with up to four decimal places or null if unknown }
+    Business:
+      allOf:
+        - $ref: "#/components/schemas/RecordID"
+        - $ref: "#/components/schemas/BusinessInput"
     Classification:
       type: object
       required: [kind, category, reference]

@@ -39,3 +39,21 @@ Each new account starts with a verified Manual source. Submit a statement label 
 Use `PUT /accounts/{accountId}/sources/{sourceId}` to confirm the match and specify the fields it should supply. Each field has one authoritative source. Changing it keeps all prior observations and leaves the other fields untouched. To restore authority, assign the field back to its previous source. Separate basis data must match the holdings statement by date, symbol and quantity. The API reports missing or conflicting basis as unknown. The account detail includes all source observations and the field choices.
 
 The account's type and currency are fixed. Edit its name, inclusion and valuation method with `PUT /accounts/{accountId}`. Use `embeddedIn` on a liability only when a specific reported asset value already reflects that debt. An embedded debt and its parent must have the same currency, data mode and owner. Remove that link before moving the parent to a different owner.
+
+## Personal, Household and Business
+
+A workspace name has no effect on its features. The owner can turn each optional feature on or off independently in Settings. These views organize the same private workspace for one manager. They grant no invitations or access to another user's records.
+
+Use `views=personal` by default. A comma-separated selection can also include `household` and individual authorized IDs returned by `GET /businesses`. A disabled or unknown selection is rejected. The available businesses are separate in actual and sample modes.
+
+| Account owner | Personal | Household | Selected business |
+| --- | --- | --- | --- |
+| Personal | Included | Hidden | Hidden |
+| Joint | Included when Household is enabled | Included | Hidden |
+| Household | Hidden | Included | Hidden |
+| Business | Hidden | Hidden | Included only in the matching business |
+| Personal ownership stake | Included when Business is enabled | Hidden | Hidden |
+
+A combined selection is a union by account ID. A joint account and its activity appear once. Turn off inclusion to keep the record available for inspection while excluding it from summaries. Changing an owner moves the existing account with its observations and transactions. Disabling Household hides both household and joint accounts. Disabling Business hides the businesses, their accounts and personal ownership stakes. This also blocks new entries, import previews and applies against hidden accounts. Re-enabling the feature restores access.
+
+Create a business with `POST /businesses` and a name. Its optional percentage describes your ownership. It is unknown until supplied and never used to invent a valuation. To include an independently valued interest, add one Personal account of kind `ownership`, select the business, and record a dated value for your stake. Enter the value of your own interest directly. When selecting the underlying business together with Personal, the business accounts take precedence over that stake. The combined financial position therefore includes the selected business at full account value. Review Personal separately for your ownership value.

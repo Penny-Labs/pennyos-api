@@ -116,6 +116,9 @@ func createAccount(s *scope, r *http.Request) (any, error) {
 	if err = s.validateAccount(input.accountInput, ""); err != nil {
 		return nil, err
 	}
+	if !s.selected(input.accountInput) {
+		return nil, invalid("outside_selection")
+	}
 	var id string
 	err = s.tx.QueryRow(s.ctx, `INSERT INTO pennyos.accounts(workspace_id,mode,name,kind,currency,owner,business_id,included,embedded_in,method)
         VALUES ($1::uuid,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8,NULLIF($9,'')::uuid,$10) RETURNING id::text`,

@@ -25,6 +25,8 @@ type scope struct {
 	workspace, mode, today string
 	household, business    bool
 	query                  url.Values
+	views                  map[string]bool
+	businesses             []business
 }
 
 type operation func(*scope, *http.Request) (any, error)
@@ -48,6 +50,9 @@ func Register(router chi.Router, access *identity.Service) {
 		handle := func(method, path string, status int, fn operation) {
 			r.Method(method, path, handler(access, status, fn))
 		}
+		handle("GET", "/businesses", 200, listBusinesses)
+		handle("POST", "/businesses", 201, createBusiness)
+		handle("PUT", "/businesses/{businessId}", 200, editBusiness)
 		handle("GET", "/accounts", 200, listAccounts)
 		handle("POST", "/accounts", 201, createAccount)
 		handle("GET", "/accounts/{accountId}", 200, getAccount)
