@@ -189,6 +189,8 @@ type ruleRequest struct {
 	AccountID  string         `json:"accountId"`
 	Definition ruleDefinition `json:"definition"`
 	Version    int            `json:"version"`
+	ImportID   string         `json:"importId"`
+	ApplyToken string         `json:"applyToken"`
 }
 
 func readRule(s *scope, r *http.Request) (*account, ruleRequest, error) {
@@ -204,6 +206,15 @@ func readRule(s *scope, r *http.Request) (*account, ruleRequest, error) {
 		return nil, input, invalid("activity_unsupported")
 	}
 	return a, input, input.Definition.normalize()
+}
+
+func testRule(s *scope, r *http.Request) (any, error) {
+	a, input, err := readRule(s, r)
+	if err != nil {
+		return nil, err
+	}
+	rule := transactionRule{AccountID: a.ID, Definition: input.Definition}
+	return s.reviewRule(a, rule, input.ImportID, "")
 }
 
 func saveRule(s *scope, r *http.Request) (any, error) {
@@ -230,6 +241,11 @@ func saveRule(s *scope, r *http.Request) (any, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if input.ApplyToken != "" {
+		if _, err := s.reviewRule(a, rule, input.ImportID, input.ApplyToken); err != nil {
+			return nil, err
+		}
 	}
 	return rule, nil
 }

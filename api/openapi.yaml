@@ -1094,7 +1094,7 @@ paths:
         default: { $ref: "#/components/responses/Error" }
     post:
       operationId: createRule
-      summary: Save a rule
+      summary: Save a rule and optionally apply the tested changes
       security: [{ session: [] }]
       requestBody:
         required: true
@@ -1108,6 +1108,27 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TransactionRule" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/rules/test:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    post:
+      operationId: testRule
+      summary: Preview changes to an import or the current account history without writing
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleRequest" }
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuleReview" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/rules/{ruleId}:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -1116,7 +1137,7 @@ paths:
       - $ref: "#/components/parameters/RuleID"
     put:
       operationId: updateRule
-      summary: Replace a rule at the supplied version
+      summary: Replace a rule at the supplied version and optionally apply tested changes
       security: [{ session: [] }]
       requestBody:
         required: true
@@ -1630,6 +1651,8 @@ components:
         accountId: { type: string, format: uuid }
         version: { type: integer, minimum: 1, description: Required on update }
         definition: { $ref: "#/components/schemas/RuleDefinition" }
+        importId: { type: string, format: uuid, description: Limit test and optional application to this preview or an applied import }
+        applyToken: { type: string, description: Include the token from a matching test to apply changes when saving. Omit for future transactions only. }
     TransactionRule:
       type: object
       required: [id, accountId, version, definition]
@@ -1646,6 +1669,26 @@ components:
         name: { type: string }
         kind: { type: string }
         category: { type: string }
+    RuleReview:
+      type: object
+      required: [matched, changes, protected, examples, token]
+      properties:
+        matched: { type: integer }
+        changes: { type: integer }
+        protected: { type: integer }
+        token: { type: string }
+        examples:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            required: [date, description, amount, before, after]
+            properties:
+              date: { type: string, format: date }
+              description: { type: string }
+              amount: { type: string }
+              before: { $ref: "#/components/schemas/Classification" }
+              after: { $ref: "#/components/schemas/Classification" }
     PreviewEdit:
       allOf:
         - $ref: "#/components/schemas/ClassificationInput"
