@@ -1,6 +1,7 @@
 package finance
 
 import (
+	"bufio"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -10,12 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-const (
-	csvHeader  = "external_id,date,description,amount,currency,kind,category,reference,basis"
-	maxRows    = 500
-	maxCSV     = 512 * 1024
-	maxColumns = 256
-)
+const csvHeader = "external_id,date,description,amount,currency,kind,category,reference,basis"
 
 // Line numbers refer to physical lines in the original file. The first line
 // includes the header when present. Zero means auto-start or read to the end.
@@ -70,12 +66,12 @@ func detectLayout(lines []string, delimiter string) (string, int) {
 		widths := map[int]int{}
 		score, header := 0, 0
 		dataBeforeHeader := false
-		for i, line := range lines[:min(len(lines), 40)] {
+		for i, line := range lines {
 			if !strings.Contains(line, delim) {
 				continue
 			}
 			fields, err := csvReader(line, delim).Read()
-			if err != nil || len(fields) < 2 || len(fields) > maxColumns {
+			if err != nil || len(fields) < 2 {
 				continue
 			}
 			widths[len(fields)]++
@@ -113,58 +109,158 @@ func quoteSwap(quote string) *strings.Replacer {
 	return strings.NewReplacer(quote, `"`, `"`, quote)
 }
 
-func (c *csvInspection) readRecords(data string) []csvRecord {
-	fail := func(line int, message string) []csvRecord {
-		return []csvRecord{{line: line, problem: message}}
+// A table can be read several times. Infer a single mapping for the whole
+// statement before emitting rows, even if the decisive value is near the end.
+type csvTable struct {
+	*csvInspection
+	open func() io.Reader
+	swap *strings.Replacer
+	trim bool
+}
+
+// Normalize CR, LF and CRLF even when the two bytes arrive in different parts.
+type newlines struct {
+	io.Reader
+	afterCR bool
+}
+
+func (n *newlines) Read(p []byte) (int, error) {
+	size, err := n.Reader.Read(p)
+	out := 0
+	for _, b := range p[:size] {
+		skip := n.afterCR && b == '\n'
+		n.afterCR = b == '\r'
+		if skip {
+			continue
+		}
+		if n.afterCR {
+			b = '\n'
+		}
+		p[out] = b
+		out++
 	}
-	if len(data) > maxCSV {
-		return fail(1, "Use a file of at most 512 KiB.")
+	return out, err
+}
+
+// Apply the physical line range before CSV quoting. In particular, an
+// unmatched quote in a title or footer must not swallow the transaction table.
+type csvLines struct {
+	source  *bufio.Reader
+	format  csvFormat
+	swap    *strings.Replacer
+	line    int
+	pending string
+}
+
+func (t *csvTable) lines() *csvLines {
+	return &csvLines{source: bufio.NewReader(&newlines{Reader: t.open()}), format: t.Format, swap: t.swap}
+}
+
+func (l *csvLines) next() (string, error) {
+	for l.format.LastLine == 0 || l.line < l.format.LastLine {
+		line, err := l.source.ReadString('\n')
+		if err == io.EOF && line == "" && (l.line < l.format.LastLine || l.line < l.format.FirstLine) {
+			return "", &csvIssue{1, "Choose a valid range of lines in the file."}
+		}
+		if err != nil && (err != io.EOF || line == "") {
+			return "", err
+		}
+		l.line++
+		if l.line < l.format.FirstLine {
+			continue
+		}
+		if l.line == 1 {
+			line = strings.TrimPrefix(line, "\ufeff")
+		}
+		if !utf8.ValidString(line) || strings.ContainsRune(line, 0) {
+			return "", &csvIssue{l.line, "Choose the file encoding or save as UTF-8 text without null characters."}
+		}
+		if l.swap != nil {
+			line = l.swap.Replace(line)
+		}
+		return line, nil
 	}
-	if !utf8.ValidString(data) || strings.ContainsRune(data, 0) {
-		return fail(1, "Choose the file encoding or save as UTF-8 text without null characters.")
+	return "", io.EOF
+}
+
+func (l *csvLines) Read(p []byte) (int, error) {
+	if l.pending == "" {
+		line, err := l.next()
+		if err != nil {
+			return 0, err
+		}
+		l.pending = line
 	}
-	f := &c.Format
+	n := copy(p, l.pending)
+	l.pending = l.pending[n:]
+	return n, nil
+}
+
+func (t *csvTable) detect() error {
+	f := &t.Format
 	if f.Quote == "" {
-		f.Quote = `"`
+		f.Quote = "\""
 	}
-	if f.Quote != `"` && f.Quote != "'" && f.Quote != "none" {
-		return fail(1, "Choose double quotes, single quotes or no quoting.")
+	if f.Quote != "\"" && f.Quote != "'" && f.Quote != "none" {
+		return &csvIssue{1, "Choose double quotes, single quotes or no quoting."}
 	}
 	if f.Delimiter != "" && (!separator(f.Delimiter) || f.Delimiter == f.Quote) {
-		return fail(1, "Use a single separator different from the quote character.")
+		return &csvIssue{1, "Use a single separator different from the quote character."}
 	}
 	if f.Header != "" && f.Header != "present" && f.Header != "absent" {
-		return fail(1, "Choose whether the first line contains column names.")
+		return &csvIssue{1, "Choose whether the first line contains column names."}
 	}
-	data = strings.TrimPrefix(data, "\ufeff")
-	data = strings.ReplaceAll(strings.ReplaceAll(data, "\r\n", "\n"), "\r", "\n")
-	var swap *strings.Replacer
-	if f.Quote != `"` {
-		swap = quoteSwap(f.Quote)
-		data = swap.Replace(data)
+	if f.FirstLine < 0 || f.LastLine < 0 || f.LastLine > 0 && f.LastLine < f.FirstLine {
+		return &csvIssue{1, "Choose a valid range of lines in the file."}
 	}
-	lines := strings.Split(data, "\n")
-	if f.FirstLine < 0 || f.FirstLine > len(lines) || f.LastLine < 0 || f.LastLine > len(lines) || f.LastLine > 0 && f.LastLine < f.FirstLine {
-		return fail(1, "Choose a valid range of lines in the file.")
+	if f.Quote != "\"" {
+		t.swap = quoteSwap(f.Quote)
 	}
-	if f.LastLine > 0 {
-		lines = lines[:f.LastLine]
-	}
+	lines := t.lines()
 	start := max(f.FirstLine, 1)
-	if s := strings.TrimSpace(lines[start-1]); len(s) > 4 && strings.EqualFold(s[:4], "sep=") && separator(s[4:]) {
-		if f.Delimiter == "" {
-			f.Delimiter = s[4:]
+	var sample []string
+	for len(sample) < 40 {
+		line, err := lines.next()
+		if err == io.EOF {
+			break
 		}
-		start++
+		if err != nil {
+			return err
+		}
+		if lines.line == max(f.FirstLine, 1) {
+			if s := strings.TrimSpace(line); len(s) > 4 && strings.EqualFold(s[:4], "sep=") && separator(s[4:]) {
+				if f.Delimiter == "" {
+					f.Delimiter = s[4:]
+				}
+				start++
+				continue
+			}
+		}
+		sample = append(sample, strings.TrimSuffix(line, "\n"))
 	}
-	delimiter, offset := detectLayout(lines[start-1:], f.Delimiter)
+	delimiter, offset := detectLayout(sample, f.Delimiter)
 	f.Delimiter = delimiter
 	if f.FirstLine == 0 && f.Header != "absent" {
 		start += offset
 	}
 	f.FirstLine = start
-	reader := csvReader(strings.Join(lines[f.FirstLine-1:], "\n"), f.Delimiter)
-	var rows []csvRecord
+	for _, line := range sample {
+		if strings.TrimSpace(delimiter) != "" && strings.Contains(line, delimiter+" \"") {
+			t.trim = true
+			break
+		}
+	}
+	return nil
+}
+
+func (t *csvTable) scan(visit func(csvRecord) error) error {
+	f := &t.Format
+	reader := csv.NewReader(t.lines())
+	reader.Comma, _ = utf8.DecodeRuneInString(f.Delimiter)
+	reader.FieldsPerRecord = -1
+	reader.TrimLeadingSpace = t.trim
+	first := true
+	haveData := false
 	for {
 		fields, err := reader.Read()
 		if errors.Is(err, io.EOF) {
@@ -172,78 +268,73 @@ func (c *csvInspection) readRecords(data string) []csvRecord {
 		}
 		if err != nil {
 			var parse *csv.ParseError
-			line := f.FirstLine
-			if errors.As(err, &parse) {
-				line += parse.Line - 1
+			if !errors.As(err, &parse) {
+				return err
 			}
-			return append(rows, csvRecord{line: line, problem: "Check the separator and quoting on this line."})
+			return visit(csvRecord{line: f.FirstLine + parse.Line - 1, problem: "Check the separator and quoting on this line."})
 		}
 		line, _ := reader.FieldPos(0)
 		line += f.FirstLine - 1
-		if len(fields) > maxColumns {
-			return fail(line, "Check the separator. Use at most 256 columns.")
-		}
 		empty := true
 		for i, value := range fields {
-			if swap != nil {
-				fields[i] = swap.Replace(value)
+			if t.swap != nil {
+				fields[i] = t.swap.Replace(value)
 			}
 			empty = empty && strings.TrimSpace(value) == ""
 		}
 		if empty {
 			continue
 		}
-		if len(c.Columns) == 0 {
-			if f.Header == "" {
-				f.Header = "present"
-				if looksLikeData(fields) && !hasStatementHeader(fields) {
-					f.Header = "absent"
+		if first {
+			first = false
+			if len(t.Columns) == 0 {
+				if f.Header == "" {
+					f.Header = "present"
+					if looksLikeData(fields) && !hasStatementHeader(fields) {
+						f.Header = "absent"
+					}
+				}
+				t.Columns = make([]csvColumn, len(fields))
+				if f.Header == "present" {
+					t.Standard = f.Delimiter == "," && f.Quote == "\"" && line == 1 && slices.Equal(fields, strings.Split(csvHeader, ","))
+					for i, label := range fields {
+						t.Columns[i].Label = strings.TrimSpace(label)
+					}
 				}
 			}
-			c.Columns = make([]csvColumn, len(fields))
 			if f.Header == "present" {
-				c.Standard = f.Delimiter == "," && f.Quote == "\"" && line == 1 && slices.Equal(fields, strings.Split(csvHeader, ","))
-				for i, label := range fields {
-					c.Columns[i].Label = strings.TrimSpace(label)
-				}
 				continue
 			}
 		}
-		if len(rows) >= maxRows {
-			return fail(line, "Choose a range of up to 500 transactions or split the file.")
-		}
+		haveData = true
 		// Some exporters append an extra separator to every data record.
 		// Drop only empty overflow cells. Never truncate a nonempty value.
-		if !c.Standard {
-			for len(fields) > len(c.Columns) && strings.TrimSpace(fields[len(fields)-1]) == "" {
+		if !t.Standard {
+			for len(fields) > len(t.Columns) && strings.TrimSpace(fields[len(fields)-1]) == "" {
 				fields = fields[:len(fields)-1]
 			}
-			for len(fields) < len(c.Columns) && c.Columns[len(fields)].Label == "" && f.Header == "present" {
+			for len(fields) < len(t.Columns) && t.Columns[len(fields)].Label == "" && f.Header == "present" {
 				fields = append(fields, "")
 			}
 		}
 		row := csvRecord{line: line, fields: fields}
-		if len(fields) != len(c.Columns) {
-			row.problem = fmt.Sprintf("Expected %d columns. Check the separator and empty fields.", len(c.Columns))
+		if len(fields) != len(t.Columns) {
+			row.problem = fmt.Sprintf("Expected %d columns. Check the separator and empty fields.", len(t.Columns))
 		}
-		rows = append(rows, row)
+		if err := visit(row); err != nil {
+			return err
+		}
 	}
-	if len(rows) == 0 {
-		return fail(f.FirstLine, "Select at least one transaction in the file.")
+	if !haveData {
+		return &csvIssue{f.FirstLine, "Select at least one transaction in the file."}
 	}
-	return rows
+	return nil
 }
 
-func (c *csvInspection) examples(records []csvRecord) {
+func (c *csvInspection) example(row csvRecord) {
 	for i := range c.Columns {
-		c.Columns[i].Example = ""
-		for _, row := range records {
-			if row.problem == "" {
-				if value := strings.TrimSpace(row.cell(i + 1)); value != "" {
-					c.Columns[i].Example = value
-					break
-				}
-			}
+		if c.Columns[i].Example == "" {
+			c.Columns[i].Example = strings.Clone(strings.TrimSpace(row.cell(i + 1)))
 		}
 	}
 }

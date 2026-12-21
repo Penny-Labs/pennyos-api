@@ -2,12 +2,15 @@ package finance
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
-	"slices"
+	"io"
+	"strconv"
 	"strings"
 )
 
 type importInput struct {
+	open     func() io.Reader
 	SourceID string      `json:"sourceId"`
 	CSV      string      `json:"csv"`
 	Format   csvFormat   `json:"format"`
@@ -34,102 +37,212 @@ type csvInspection struct {
 	Samples      []importRow   `json:"samples"`
 }
 
-// Inspection and durable preview use the same decoder. Only the original
-// statement and explicit mapping cross the trust boundary, never client-
-// supplied normalized entries, IDs for generated rows, or import decisions.
-func (input importInput) prepare(currency, today string) (csvInspection, []importRow) {
+func (p *csvIssue) Error() string { return p.Message }
+
+// Both inspection and preview run these passes against the same immutable
+// input. Only a batch of mapped rows is handed to the caller at a time.
+const importBatchSize = 128
+
+func (input importInput) stream(currency, today string, emit func([]importRow) error) (csvInspection, error) {
 	check := csvInspection{Format: input.Format, Columns: []csvColumn{}, Accounts: []string{}}
-	records := check.readRecords(input.CSV)
-	check.examples(records)
-	if len(records) == 1 && records[0].problem != "" {
-		return check, invalidCSV(records[0].line, records[0].problem)
+	table := csvTable{csvInspection: &check, open: input.open}
+	if table.open == nil {
+		table.open = func() io.Reader { return strings.NewReader(input.CSV) }
 	}
-	if input.Mapping == nil {
-		check.Mapping = suggestMapping(check.Columns, records, currency)
-	} else {
-		check.Mapping = *input.Mapping
-	}
-	m := &check.Mapping
-	if problem := m.validate(check.Columns, currency); problem != "" {
-		return check, invalidCSV(check.Format.FirstLine, problem)
-	}
-	if m.Account != 0 {
-		var problem string
-		records, problem = check.selectAccount(records)
-		if problem != "" {
-			return check, invalidCSV(check.Format.FirstLine, problem)
+	kinds, err := table.configure(input.Mapping, currency)
+	if err != nil {
+		var issue *csvIssue
+		if errors.As(err, &issue) {
+			return check, emit(invalidCSV(issue.Line, issue.Message))
 		}
-		check.examples(records)
+		return check, err
 	}
-	kinds, problem := check.statementKinds(records)
-	if problem != "" {
-		return check, invalidCSV(check.Format.FirstLine, problem)
+	m := check.Mapping
+	occurrences := map[string]int{}
+	rows := make([]importRow, 0, importBatchSize)
+	flush := func() error {
+		for i := range rows {
+			row := &rows[i]
+			if row.Error == "" {
+				key := row.Entry.ExternalID
+				occurrences[key]++
+				if m.ExternalID == 0 {
+					row.Entry.ExternalID = key + "-" + strconv.Itoa(occurrences[key])
+				} else if occurrences[key] > 1 {
+					row.Error = "Each transaction ID must be unique. Choose another ID column or generate IDs."
+				}
+			}
+			if row.Error != "" {
+				row.Action = "error"
+			}
+		}
+		if err := emit(rows); err != nil {
+			return err
+		}
+		rows = rows[:0]
+		return nil
 	}
-	if m.DateOrder == "" {
-		m.DateOrder = inferDateOrder(records, m.Date, check.Columns[m.Date-1].Label)
-	}
-	if m.DecimalMark == "" && !m.MinorUnits {
-		m.DecimalMark = inferDecimal(records, []int{m.Amount, m.Debit, m.Credit, m.Basis}, currency)
-	}
-	rows := make([]importRow, 0, len(records))
-	seen := map[string]bool{}
-	occurrences := map[[32]byte]int{}
-	for _, record := range records {
+	err = table.scan(func(record csvRecord) error {
+		if record.problem == "" && m.Account != 0 && strings.TrimSpace(record.cell(m.Account)) != m.AccountValue {
+			return nil
+		}
 		row := importRow{Line: record.line, Action: "ready", Error: record.problem}
 		if row.Error == "" {
 			row.Original = m.original(record)
 			row.Entry = row.Original.entryData
-			// Preserve the exact PennyOS template contract for existing clients.
 			if !check.Standard || input.Mapping != nil {
 				row.Error = m.convert(&row, currency, kinds)
 			}
 		}
 		if row.Error == "" {
 			if m.ExternalID == 0 {
-				row.Entry.ExternalID = generatedID(row.Entry, occurrences)
+				row.Entry.ExternalID = generatedKey(row.Entry)
 			}
 			row.Error = row.Entry.normalize(currency, today)
 		}
-		if row.Error == "" && seen[row.Entry.ExternalID] {
-			row.Error = "Each transaction ID must be unique. Choose another ID column or generate IDs."
-		}
-		if row.Error != "" {
-			row.Action = "error"
-		} else {
-			seen[row.Entry.ExternalID] = true
-		}
 		rows = append(rows, row)
+		if len(rows) == importBatchSize {
+			return flush()
+		}
+		return nil
+	})
+	if err == nil && len(rows) > 0 {
+		err = flush()
 	}
-	return check, rows
+	return check, err
 }
 
-// One preview always targets one verified source. A malformed record must
-// still block the file even if its position in an account column is unknown.
-func (c *csvInspection) selectAccount(records []csvRecord) ([]csvRecord, string) {
-	m := &c.Mapping
-	for _, r := range records {
-		if r.problem != "" {
-			continue
-		}
-		value := strings.TrimSpace(r.cell(m.Account))
-		if value == "" {
-			return nil, fmt.Sprintf("The account is blank on line %d. Check the account column.", r.line)
-		}
-		if !slices.Contains(c.Accounts, value) {
-			c.Accounts = append(c.Accounts, value)
-		}
+func (t *csvTable) configure(mapping *csvMapping, currency string) (map[string]string, error) {
+	if err := t.detect(); err != nil {
+		return nil, err
 	}
-	if len(c.Accounts) == 1 && m.AccountValue == "" {
-		m.AccountValue = c.Accounts[0]
-	}
-	if !slices.Contains(c.Accounts, m.AccountValue) {
-		return nil, "Select which account in the file belongs to this destination."
-	}
-	selected := slices.DeleteFunc(records, func(r csvRecord) bool {
-		return r.problem == "" && strings.TrimSpace(r.cell(m.Account)) != m.AccountValue
+	var firstProblem *csvIssue
+	typeColumn := 0
+	directionOnly := true
+	valid := false
+	err := t.scan(func(row csvRecord) error {
+		if row.problem != "" {
+			if firstProblem == nil {
+				firstProblem = &csvIssue{row.line, row.problem}
+			}
+			return nil
+		}
+		if !valid && mapping == nil {
+			for i, col := range t.Columns {
+				if columnRole(col.Label) == "type" {
+					typeColumn = i + 1
+					break
+				}
+			}
+		}
+		valid = true
+		t.example(row)
+		if typeColumn != 0 && direction(row.cell(typeColumn), "", "") == 0 {
+			directionOnly = false
+		}
+		return nil
 	})
-	c.Skipped = len(records) - len(selected)
-	return selected, ""
+	if err != nil {
+		return nil, err
+	}
+	if !valid && firstProblem != nil && len(t.Columns) == 0 {
+		return nil, firstProblem
+	}
+	if mapping == nil {
+		t.Mapping = suggestMapping(t.Columns, valid && directionOnly, currency)
+	} else {
+		t.Mapping = *mapping
+	}
+	m := &t.Mapping
+	if problem := m.validate(t.Columns, currency); problem != "" {
+		if !valid && firstProblem != nil {
+			return nil, firstProblem
+		}
+		return nil, &csvIssue{t.Format.FirstLine, problem}
+	}
+	return t.infer(currency)
+}
+
+// Keep only the evidence needed to infer dates, amounts and statement types.
+// A malformed row is always reported even when filtering another account.
+func (t *csvTable) infer(currency string) (map[string]string, error) {
+	m := &t.Mapping
+	overrides, problem := m.kindOverrides()
+	if problem != "" {
+		return nil, &csvIssue{t.Format.FirstLine, problem}
+	}
+	declared := m.Kind != 0 && columnRole(t.Columns[m.Kind-1].Label) == "kind"
+	kinds := map[string]string{}
+	accounts := map[string]bool{}
+	var dates dateEvidence
+	var decimals decimalEvidence
+	if m.Account != 0 && m.AccountValue != "" {
+		for i := range t.Columns {
+			t.Columns[i].Example = ""
+		}
+	}
+	err := t.scan(func(r csvRecord) error {
+		if r.problem != "" {
+			return nil
+		}
+		if m.Account != 0 {
+			value := strings.TrimSpace(r.cell(m.Account))
+			if value == "" {
+				return &csvIssue{t.Format.FirstLine, fmt.Sprintf("The account is blank on line %d. Check the account column.", r.line)}
+			}
+			if !accounts[value] {
+				value = strings.Clone(value)
+				t.Accounts = append(t.Accounts, value)
+				accounts[value] = true
+			}
+			if m.AccountValue != "" && value != m.AccountValue {
+				t.Skipped++
+				return nil
+			}
+			if m.AccountValue != "" {
+				t.example(r)
+			}
+		}
+		if m.Kind != 0 {
+			value := strings.TrimSpace(r.cell(m.Kind))
+			if _, seen := kinds[value]; !seen && value != "" {
+				value = strings.Clone(value)
+				kind := statementKind(value, declared, overrides)
+				kinds[value] = kind
+				t.Types = append(t.Types, csvKindRule{Value: value, Kind: kind})
+			}
+		}
+		if m.DateOrder == "" {
+			dates.observe(r.cell(m.Date))
+		}
+		if m.DecimalMark == "" && !m.MinorUnits {
+			for _, col := range []int{m.Amount, m.Debit, m.Credit, m.Basis} {
+				if col != 0 {
+					decimals.observe(r.cell(col), currency)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if m.Account != 0 {
+		if len(t.Accounts) == 1 && m.AccountValue == "" {
+			m.AccountValue = t.Accounts[0]
+		}
+		if !accounts[m.AccountValue] {
+			t.Types = nil
+			return nil, &csvIssue{t.Format.FirstLine, "Select which account in the file belongs to this destination."}
+		}
+	}
+	if m.DateOrder == "" {
+		m.DateOrder = dates.order(t.Columns[m.Date-1].Label)
+	}
+	if m.DecimalMark == "" && !m.MinorUnits {
+		m.DecimalMark = decimals.mark()
+	}
+	return kinds, nil
 }
 
 func (m csvMapping) original(r csvRecord) sourceEntry {
@@ -183,11 +296,7 @@ func (m csvMapping) convert(row *importRow, currency string, kinds map[string]st
 // Statement type labels are institution-specific. For example, a card
 // "Sale" can be a purchase. Require an explicit choice for investment and
 // ownership terms outside a designated PennyOS classification column.
-func (c *csvInspection) statementKinds(records []csvRecord) (map[string]string, string) {
-	m := c.Mapping
-	if m.Kind == 0 {
-		return nil, ""
-	}
+func (m csvMapping) kindOverrides() (map[string]string, string) {
 	overrides := map[string]string{}
 	for _, rule := range m.KindRules {
 		value := strings.TrimSpace(rule.Value)
@@ -197,31 +306,25 @@ func (c *csvInspection) statementKinds(records []csvRecord) (map[string]string, 
 		}
 		overrides[value] = kind.Kind
 	}
-	declared := columnRole(c.Columns[m.Kind-1].Label) == "kind"
-	kinds := map[string]string{}
-	for _, r := range records {
-		value := strings.TrimSpace(r.cell(m.Kind))
-		if _, seen := kinds[value]; seen || value == "" || r.problem != "" {
-			continue
-		}
-		kind, ok := overrides[value]
-		if !ok {
-			kind = strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(value, "-", " ")), "_"))
-			class := classification{Kind: kind}
-			if class.normalize() != "" {
-				kind = ""
-			}
-			if !declared {
-				switch kind {
-				case "sale", "buy", "deposit", "withdrawal", "reinvestment", "distribution", "owner_contribution", "owner_withdrawal":
-					kind = ""
-				}
-			}
-		}
-		kinds[value] = kind
-		c.Types = append(c.Types, csvKindRule{Value: value, Kind: kind})
+	return overrides, ""
+}
+
+func statementKind(value string, declared bool, overrides map[string]string) string {
+	if kind, ok := overrides[value]; ok {
+		return kind
 	}
-	return kinds, ""
+	kind := strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(value, "-", " ")), "_"))
+	class := classification{Kind: kind}
+	if class.normalize() != "" {
+		return ""
+	}
+	if !declared {
+		switch kind {
+		case "sale", "buy", "deposit", "withdrawal", "reinvestment", "distribution", "owner_contribution", "owner_withdrawal":
+			return ""
+		}
+	}
+	return kind
 }
 
 func (m csvMapping) fallbackKind(amount string) string {
@@ -244,9 +347,20 @@ func (m csvMapping) fallbackKind(amount string) string {
 // The occurrence number keeps identical purchases distinct within one file.
 // No row number or filename enters the key, so overlapping statements can
 // still match. A bank ID is preferable because it survives amount changes.
-func generatedID(e entryData, occurrences map[[32]byte]int) string {
+func generatedKey(e entryData) string {
 	key := strings.Join([]string{e.Date, e.Description, e.Amount, e.Currency, strings.TrimSpace(e.Reference)}, "\x00")
 	hash := sha256.Sum256([]byte(key))
-	occurrences[hash]++
-	return fmt.Sprintf("csv-%x-%d", hash, occurrences[hash])
+	return fmt.Sprintf("csv-%x", hash)
+}
+
+func (input importInput) prepare(currency, today string) (csvInspection, []importRow) {
+	var rows []importRow
+	info, err := input.stream(currency, today, func(batch []importRow) error {
+		rows = append(rows, batch...)
+		return nil
+	})
+	if err != nil {
+		return info, invalidCSV(1, "Could not read the statement.")
+	}
+	return info, rows
 }

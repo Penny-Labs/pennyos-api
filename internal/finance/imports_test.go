@@ -25,8 +25,6 @@ func TestCSVContract(t *testing.T) {
 		{"future", header + strings.Replace(good, "2026", "2028", 1), 1},
 		{"nul", header + good + "\x00", 1},
 		{"unclosed quotes", header + good + "x,\"no", 1},
-		{"oversize", strings.Repeat("x", maxCSV+1), 1},
-		{"too many rows", header + strings.Repeat(good, maxRows+1), 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

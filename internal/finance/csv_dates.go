@@ -91,7 +91,17 @@ func calendarDate(y, m, d string) string {
 	return date.Format(time.DateOnly)
 }
 
-func inferDateOrder(records []csvRecord, column int, label string) string {
+type dateEvidence struct {
+	monthFirst, dayFirst bool
+}
+
+func (e *dateEvidence) observe(value string) {
+	mdy, dmy := statementDate(value, "mdy"), statementDate(value, "dmy")
+	e.monthFirst = e.monthFirst || mdy != "" && dmy == ""
+	e.dayFirst = e.dayFirst || dmy != "" && mdy == ""
+}
+
+func (e dateEvidence) order(label string) string {
 	key := csvKey(label)
 	switch {
 	case strings.Contains(key, "mmddyy"):
@@ -100,18 +110,9 @@ func inferDateOrder(records []csvRecord, column int, label string) string {
 		return "dmy"
 	case strings.Contains(key, "yymmdd"):
 		return "ymd"
-	}
-	monthFirst, dayFirst := false, false
-	for _, row := range records {
-		value := row.cell(column)
-		mdy, dmy := statementDate(value, "mdy"), statementDate(value, "dmy")
-		monthFirst = monthFirst || mdy != "" && dmy == ""
-		dayFirst = dayFirst || dmy != "" && mdy == ""
-	}
-	switch {
-	case dayFirst && !monthFirst:
+	case e.dayFirst && !e.monthFirst:
 		return "dmy"
-	case monthFirst && !dayFirst:
+	case e.monthFirst && !e.dayFirst:
 		return "mdy"
 	default:
 		return ""

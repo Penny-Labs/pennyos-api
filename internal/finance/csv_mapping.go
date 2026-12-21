@@ -79,7 +79,7 @@ func (m csvMapping) validate(columns []csvColumn, currency string) string {
 		return "Choose a supported date order."
 	case m.DecimalMark != "" && m.DecimalMark != "." && m.DecimalMark != ",":
 		return "Choose a period or comma for the decimal mark."
-	case len(m.KindRules) > maxRows || m.Kind == 0 && len(m.KindRules) != 0:
+	case m.Kind == 0 && len(m.KindRules) != 0:
 		return "Choose the classification column for your labels."
 	case m.Account == 0 && m.AccountValue != "":
 		return "Choose the column that identifies the account."
@@ -237,21 +237,7 @@ func sampleRole(s, currency string) string {
 	return ""
 }
 
-func directionColumn(records []csvRecord, position int) bool {
-	found := false
-	for _, row := range records {
-		if row.problem != "" {
-			continue
-		}
-		if direction(row.cell(position), "", "") == 0 {
-			return false
-		}
-		found = true
-	}
-	return found
-}
-
-func suggestMapping(columns []csvColumn, records []csvRecord, currency string) csvMapping {
+func suggestMapping(columns []csvColumn, typeIsDirection bool, currency string) csvMapping {
 	known := map[string][]int{}
 	inferred := map[string][]int{}
 	for i, col := range columns {
@@ -296,7 +282,7 @@ func suggestMapping(columns []csvColumn, records []csvRecord, currency string) c
 		m.Direction = choose("direction")
 	}
 	if i := choose("type"); i != 0 {
-		if m.Amount != 0 && m.Direction == 0 && directionColumn(records, i) {
+		if m.Amount != 0 && m.Direction == 0 && typeIsDirection {
 			m.Direction = i
 		} else if m.Kind == 0 {
 			m.Kind = i

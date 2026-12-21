@@ -69,25 +69,28 @@ func moneyParts(raw, currency string) (number string, negative bool, problem str
 
 // A single separator before three digits could be grouping or extra precision.
 // Only infer a decimal mark from unambiguous cents elsewhere in the statement.
-func inferDecimal(records []csvRecord, columns []int, currency string) string {
-	mark := ""
-	for _, row := range records {
-		for _, col := range columns {
-			if col == 0 {
-				continue
-			}
-			s, _, _ := moneyParts(row.cell(col), currency)
-			i := strings.LastIndexAny(s, ".,")
-			if i < 0 || len(s)-i > 3 || !digits(s[i+1:]) {
-				continue
-			}
-			if mark != "" && mark != s[i:i+1] {
-				return ""
-			}
-			mark = s[i : i+1]
-		}
+type decimalEvidence struct {
+	period, comma bool
+}
+
+func (e *decimalEvidence) observe(raw, currency string) {
+	s, _, _ := moneyParts(raw, currency)
+	i := strings.LastIndexAny(s, ".,")
+	if i < 0 || len(s)-i > 3 || !digits(s[i+1:]) {
+		return
 	}
-	return mark
+	e.period = e.period || s[i] == '.'
+	e.comma = e.comma || s[i] == ','
+}
+
+func (e decimalEvidence) mark() string {
+	if e.period == e.comma {
+		return ""
+	}
+	if e.period {
+		return "."
+	}
+	return ","
 }
 
 func ungroup(whole string) string {
