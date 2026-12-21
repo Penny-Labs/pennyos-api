@@ -1,5 +1,34 @@
 package finance
 
+import (
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/shopspring/decimal"
+)
+
+type ruleDefinition struct {
+	Name      string  `json:"name"`
+	Enabled   bool    `json:"enabled"`
+	Priority  int     `json:"priority"`
+	Source    string  `json:"source"`
+	Match     string  `json:"match"`
+	Pattern   string  `json:"pattern"`
+	Direction string  `json:"direction"`
+	Minimum   *string `json:"minimum"`
+	Maximum   *string `json:"maximum"`
+	Kind      string  `json:"kind"`
+	Category  string  `json:"category"`
+}
+
+type transactionRule struct {
+	ID         string         `json:"id"`
+	AccountID  string         `json:"accountId"`
+	Version    int            `json:"version"`
+	Definition ruleDefinition `json:"definition"`
+}
+
 // Keep the outcome even if the rule is renamed, paused or deleted. Neither
 // the source revision nor a manual correction is a rule's scratch space.
 type ruleResult struct {
@@ -7,6 +36,81 @@ type ruleResult struct {
 	Name     string `json:"name"`
 	Kind     string `json:"kind"`
 	Category string `json:"category"`
+}
+
+func (d *ruleDefinition) normalize() error {
+	d.Name = strings.TrimSpace(d.Name)
+	d.Pattern = strings.TrimSpace(d.Pattern)
+	d.Category = strings.TrimSpace(d.Category)
+	if !validText(d.Name, 100) || !validText(d.Pattern, 240) || d.Priority < 1 || d.Priority > 9999 {
+		return invalid("invalid_rule")
+	}
+	if d.Source != "all" && d.Source != "import" && d.Source != "manual" {
+		return invalid("invalid_rule")
+	}
+	if d.Direction != "any" && d.Direction != "in" && d.Direction != "out" {
+		return invalid("invalid_rule")
+	}
+	switch d.Match {
+	case "contains", "equals", "starts_with", "ends_with":
+	default:
+		return invalid("invalid_rule")
+	}
+	if d.Kind == "" && d.Category == "" {
+		return invalid("missing_rule_action")
+	}
+	action := classification{Kind: d.Kind, Category: d.Category}
+	if action.Kind == "" {
+		action.Kind = "unclassified"
+	}
+	if action.normalize() != "" || d.Kind != strings.TrimSpace(d.Kind) {
+		return invalid("invalid_classification")
+	}
+	for _, amount := range []*string{d.Minimum, d.Maximum} {
+		if err := normalizeCash(amount, false); err != nil {
+			return err
+		}
+	}
+	if d.Minimum != nil && d.Maximum != nil && decimal.RequireFromString(*d.Minimum).GreaterThan(decimal.RequireFromString(*d.Maximum)) {
+		return invalid("invalid_rule_range")
+	}
+	return nil
+}
+
+func (d ruleDefinition) matches(entry entryData, source string) bool {
+	if d.Source != "all" && d.Source != source {
+		return false
+	}
+	text, pattern := strings.ToLower(entry.Description), strings.ToLower(d.Pattern)
+	switch d.Match {
+	case "contains":
+		if !strings.Contains(text, pattern) {
+			return false
+		}
+	case "equals":
+		if text != pattern {
+			return false
+		}
+	case "starts_with":
+		if !strings.HasPrefix(text, pattern) {
+			return false
+		}
+	case "ends_with":
+		if !strings.HasSuffix(text, pattern) {
+			return false
+		}
+	}
+	amount := decimal.RequireFromString(entry.Amount)
+	if (d.Direction == "in" && !amount.IsPositive()) || (d.Direction == "out" && !amount.IsNegative()) {
+		return false
+	}
+	magnitude := amount.Abs()
+	return (d.Minimum == nil || !magnitude.LessThan(decimal.RequireFromString(*d.Minimum))) &&
+		(d.Maximum == nil || !magnitude.GreaterThan(decimal.RequireFromString(*d.Maximum)))
+}
+
+func (r transactionRule) result() *ruleResult {
+	return &ruleResult{ID: r.ID, Name: r.Definition.Name, Kind: r.Definition.Kind, Category: r.Definition.Category}
 }
 
 func (e entryData) classified(rule *ruleResult, correction *classification) classification {
@@ -23,4 +127,130 @@ func (e entryData) classified(rule *ruleResult, correction *classification) clas
 		}
 	}
 	return result
+}
+
+type ruleSet []transactionRule
+
+func (rules ruleSet) suggest(rows []importRow, source string) {
+	if len(rules) == 0 {
+		return
+	}
+	for i := range rows {
+		row := &rows[i]
+		if row.Error != "" || row.Action == "duplicate" || row.Preserved {
+			continue
+		}
+		for _, rule := range rules {
+			d := rule.Definition
+			if d.Enabled && d.matches(row.Entry, source) && !d.conflicts(row.Entry) {
+				row.Rule = rule.result()
+				break
+			}
+		}
+	}
+}
+
+func (d ruleDefinition) conflicts(e entryData) bool {
+	return e.Basis != nil && d.Kind != "" && d.Kind != "sale"
+}
+
+func (s *scope) rules(accounts []string) (ruleSet, error) {
+	rows, err := s.tx.Query(s.ctx, `SELECT id::text,account_id::text,version,definition FROM pennyos.transaction_rules
+		WHERE workspace_id=$1::uuid AND account_id::text=ANY($2)
+		ORDER BY (definition->>'priority')::int,created_at,id`, s.workspace, accounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := ruleSet{}
+	for rows.Next() {
+		var rule transactionRule
+		if err := rows.Scan(&rule.ID, &rule.AccountID, &rule.Version, &rule.Definition); err != nil {
+			return nil, err
+		}
+		result = append(result, rule)
+	}
+	return result, rows.Err()
+}
+
+func listRules(s *scope, _ *http.Request) (any, error) {
+	accounts, err := s.accounts("")
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(accounts))
+	for _, a := range accounts {
+		ids = append(ids, a.ID)
+	}
+	return s.rules(ids)
+}
+
+type ruleRequest struct {
+	AccountID  string         `json:"accountId"`
+	Definition ruleDefinition `json:"definition"`
+	Version    int            `json:"version"`
+}
+
+func readRule(s *scope, r *http.Request) (*account, ruleRequest, error) {
+	input, err := read[ruleRequest](r)
+	if err != nil {
+		return nil, input, err
+	}
+	a, err := s.account(input.AccountID)
+	if err != nil {
+		return nil, input, err
+	}
+	if a.authority("activity") == "" {
+		return nil, input, invalid("activity_unsupported")
+	}
+	return a, input, input.Definition.normalize()
+}
+
+func saveRule(s *scope, r *http.Request) (any, error) {
+	a, input, err := readRule(s, r)
+	if err != nil {
+		return nil, err
+	}
+	rule := transactionRule{ID: chi.URLParam(r, "ruleId"), AccountID: a.ID, Definition: input.Definition}
+	if rule.ID == "" {
+		err = s.tx.QueryRow(s.ctx, `INSERT INTO pennyos.transaction_rules(workspace_id,account_id,definition)
+			VALUES ($1::uuid,$2::uuid,$3) RETURNING id::text,version`, s.workspace, a.ID, rule.Definition).Scan(&rule.ID, &rule.Version)
+	} else {
+		err = s.tx.QueryRow(s.ctx, `SELECT version FROM pennyos.transaction_rules
+			WHERE workspace_id=$1::uuid AND account_id=$2::uuid AND id::text=$3`, s.workspace, a.ID, rule.ID).Scan(&rule.Version)
+		if err != nil {
+			return nil, err
+		}
+		if rule.Version != input.Version {
+			return nil, conflict
+		}
+		err = s.tx.QueryRow(s.ctx, `UPDATE pennyos.transaction_rules SET definition=$1,version=version+1
+			WHERE workspace_id=$2::uuid AND account_id=$3::uuid AND id::text=$4 RETURNING version`,
+			rule.Definition, s.workspace, a.ID, rule.ID).Scan(&rule.Version)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rule, nil
+}
+
+func deleteRule(s *scope, r *http.Request) (any, error) {
+	id := chi.URLParam(r, "ruleId")
+	var accountID string
+	err := s.tx.QueryRow(s.ctx, "SELECT account_id::text FROM pennyos.transaction_rules WHERE workspace_id=$1::uuid AND id::text=$2", s.workspace, id).Scan(&accountID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.account(accountID); err != nil {
+		return nil, err
+	}
+	version, err := pageNumber(s.query, "version", 0)
+	if err != nil {
+		return nil, err
+	}
+	tag, err := s.tx.Exec(s.ctx, "DELETE FROM pennyos.transaction_rules WHERE workspace_id=$1::uuid AND id::text=$2 AND version=$3", s.workspace, id, version)
+	if err == nil && tag.RowsAffected() != 1 {
+		return nil, conflict
+	}
+	return map[string]string{"id": id}, err
 }

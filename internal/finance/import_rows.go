@@ -95,10 +95,11 @@ func (s *scope) readRows(job importJob, offset, limit int, errorsFirst bool) ([]
 
 var errIncompletePreview = errors.New("incomplete import preview")
 
-func (s *scope) appendRows(job *importJob, batch []importRow) error {
+func (s *scope) appendRows(job *importJob, batch []importRow, rules ruleSet) error {
 	if err := s.plan(job.AccountID, job.SourceID, batch); err != nil {
 		return err
 	}
+	rules.suggest(batch, "import")
 	_, err := s.tx.Exec(s.ctx, "INSERT INTO pennyos.import_rows(workspace_id,import_id,position,decision) "+
 		"SELECT $1::uuid,$2::uuid,$3::bigint+ordinality-1,value FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY",
 		s.workspace, job.ID, job.Counts.Total, batch)

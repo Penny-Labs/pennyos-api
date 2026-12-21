@@ -1076,6 +1076,73 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ImportJob" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/rules:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: listRules
+      summary: List account rules in priority order
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/TransactionRule" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createRule
+      summary: Save a rule
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleRequest" }
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionRule" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/rules/{ruleId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/RuleID"
+    put:
+      operationId: updateRule
+      summary: Replace a rule at the supplied version
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleRequest" }
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionRule" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteRule
+      summary: Delete the rule without undoing existing classifications
+      security: [{ session: [] }]
+      parameters:
+        - $ref: "#/components/parameters/RuleVersion"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordID" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/imports:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -1301,6 +1368,16 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    RuleID:
+      name: ruleId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RuleVersion:
+      name: version
+      in: query
+      required: true
+      schema: { type: integer, minimum: 1 }
     ReviewVersion:
       name: version
       in: query
@@ -1531,6 +1608,36 @@ components:
           enum: [income, expense, refund, transfer, card_payment, loan_payment, sale, buy, dividend, reinvestment, deposit, withdrawal, owner_contribution, owner_withdrawal, interest, distribution, unclassified]
         category: { type: string, maxLength: 80 }
         reference: { type: string, maxLength: 120 }
+    RuleDefinition:
+      type: object
+      required: [name, priority, enabled, source, match, pattern, direction]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        priority: { type: integer, minimum: 1, maximum: 9999, description: Lower numbers run first. Older rules break ties. }
+        enabled: { type: boolean }
+        source: { type: string, enum: [all, import, manual] }
+        match: { type: string, enum: [contains, equals, starts_with, ends_with] }
+        pattern: { type: string, minLength: 1, maxLength: 240, description: Case-insensitive literal text in the description }
+        direction: { type: string, enum: [any, in, out] }
+        minimum: { $ref: "#/components/schemas/Cash" }
+        maximum: { $ref: "#/components/schemas/Cash" }
+        kind: { type: string, description: Classification kind or empty to keep the source kind }
+        category: { type: string, maxLength: 80, description: Leave blank to keep the source category. Set kind or category or both. }
+    RuleRequest:
+      type: object
+      required: [accountId, definition]
+      properties:
+        accountId: { type: string, format: uuid }
+        version: { type: integer, minimum: 1, description: Required on update }
+        definition: { $ref: "#/components/schemas/RuleDefinition" }
+    TransactionRule:
+      type: object
+      required: [id, accountId, version, definition]
+      properties:
+        id: { type: string, format: uuid }
+        accountId: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        definition: { $ref: "#/components/schemas/RuleDefinition" }
     RuleResult:
       type: object
       required: [id, name, kind, category]

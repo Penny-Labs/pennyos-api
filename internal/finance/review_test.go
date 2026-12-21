@@ -1,6 +1,70 @@
 package finance
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func ruleFor(a accountDetail) ruleRequest {
+	return ruleRequest{AccountID: a.ID, Definition: ruleDefinition{
+		Name: "Market purchases", Priority: 100, Enabled: true, Source: "import",
+		Match: "contains", Pattern: "market", Direction: "out", Kind: "expense", Category: "Groceries",
+	}}
+}
+
+func TestRuleMatching(t *testing.T) {
+	minimum, maximum := "15.63", "9007199254740993.24"
+	d := ruleFor(accountDetail{}).Definition
+	d.Minimum, d.Maximum = &minimum, &maximum
+	check(t, d.normalize())
+	for _, tc := range []struct {
+		match, description, amount, source string
+		want                               bool
+	}{
+		{"starts_with", "MARKET, East", "-15.63", "import", true},
+		{"ends_with", "East Market", "-9007199254740993.24", "import", true},
+		{"contains", "My Market shop", "-9007199254740993.25", "import", false},
+		{"contains", "My Market shop", "-15.62", "import", false},
+		{"contains", "My Market shop", "15.63", "import", false},
+		{"equals", "Market shop", "-16", "import", false},
+		{"equals", "market", "-16", "manual", false},
+		{"equals", "mArKeT", "-16", "import", true},
+	} {
+		d.Match = tc.match
+		if d.matches(entryData{Description: tc.description, Amount: tc.amount}, tc.source) != tc.want {
+			t.Errorf("unexpected match for %+v", tc)
+		}
+	}
+}
+
+func TestAutomaticRulePriorityAndManualScope(t *testing.T) {
+	f := newFixture(t)
+	a := f.open("bank", "500")
+	bank := ruleFor(a)
+	bank.Definition.Source = "all"
+	f.request("POST", "rules", bank, 201)
+	cash := ruleFor(a)
+	cash.Definition.Source = "manual"
+	cash.Definition.Name = "Farm market"
+	cash.Definition.Category = "Produce"
+	cash.Definition.Priority = 2
+	f.request("POST", "rules", cash, 201)
+	first := f.preview(a, "a,2026-04-01,Farm market,-20,USD,unclassified,,,\n")
+	if first.Rows[0].Rule.Category != "Groceries" {
+		t.Fatal("manual rule matched statement")
+	}
+	path := "accounts/" + a.ID + "/transactions"
+	row := object{"externalId": "stable", "date": "2026-04-02", "amount": "-25", "currency": "USD", "description": "Farm market", "kind": "unclassified"}
+	f.request("POST", path, row, 201)
+	f.request("POST", path, row, 201)
+	if entries := f.entries(a); len(entries) != 1 || entries[0].Entry.Category != "Produce" {
+		t.Fatal("manual rule priority or retry failed")
+	}
+	cash.Definition.Category = ""
+	cash.Definition.Kind = ""
+	f.request("POST", "rules", cash, 400)
+	cash.Definition.Kind = "expense"
+}
 
 func TestDiscardUnappliedImport(t *testing.T) {
 	f := newFixture(t)
@@ -59,5 +123,13 @@ func TestCategoryReview(t *testing.T) {
 	filtered = decode[importJob](t, f.with("filter=uncategorized").request("GET", path, nil, 200))
 	if *filtered.FilteredTotal != 0 || len(filtered.Rows) != 0 {
 		t.Fatal("filter ignored correction after apply")
+	}
+	f.request("POST", "rules", ruleFor(a), 201)
+	categories := "accounts/" + a.ID + "/categories"
+	f.with("mode=fixture").request("GET", categories, nil, 404)
+	f.anotherWorkspace().request("GET", categories, nil, 404)
+	got := decode[[]string](t, f.request("GET", categories, nil, 200))
+	if strings.Join(got, ",") != "Rentals,Clothing,Groceries" {
+		t.Fatalf("unexpected suggestions %v", got)
 	}
 }

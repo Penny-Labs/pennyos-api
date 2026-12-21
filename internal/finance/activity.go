@@ -245,6 +245,11 @@ func addTransaction(s *scope, r *http.Request) (any, error) {
 	if rows[0].Action == "update" {
 		return nil, conflict
 	}
+	rules, err := s.rules([]string{a.ID})
+	if err != nil {
+		return nil, err
+	}
+	rules.suggest(rows, "manual")
 	if err = s.persistRows(a, src, "", rows); err != nil {
 		return nil, err
 	}

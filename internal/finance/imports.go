@@ -155,12 +155,13 @@ func inspectImport(s *scope, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return input.inspect(a.Currency, s.today, offset)
-}
-
-func (input importInput) inspect(currency, today string, offset int) (csvInspection, error) {
+	rules, err := s.rules([]string{a.ID})
+	if err != nil {
+		return nil, err
+	}
 	var summary csvInspection
-	info, err := input.stream(currency, today, func(rows []importRow) error {
+	info, err := input.stream(a.Currency, s.today, func(rows []importRow) error {
+		rules.suggest(rows, "import")
 		summary.summarize(rows, offset)
 		return nil
 	})
@@ -190,7 +191,7 @@ func (c *csvInspection) summarize(rows []importRow, offset int) {
 			c.Failed++
 			continue
 		}
-		if row.Entry.Kind == "unclassified" {
+		if row.Entry.classified(row.Rule, nil).Kind == "unclassified" {
 			c.Unclassified++
 		}
 		if len(c.Samples) < sampleSize {
@@ -213,7 +214,11 @@ func previewImport(s *scope, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = input.stream(a.Currency, s.today, func(batch []importRow) error { return s.appendRows(&job, batch) })
+	rules, err := s.rules([]string{a.ID})
+	if err != nil {
+		return nil, err
+	}
+	_, err = input.stream(a.Currency, s.today, func(batch []importRow) error { return s.appendRows(&job, batch, rules) })
 	if err != nil {
 		return nil, err
 	}
