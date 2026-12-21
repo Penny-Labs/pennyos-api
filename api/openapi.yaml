@@ -1541,8 +1541,10 @@ components:
         accountIds: { type: array, items: { type: string, format: uuid } }
     FlowTotals:
       type: object
-      required: [income, spending, net, proceeds, knownGain, distributions, unknownBasis, records, uncertain, unmatched, noActivity, stale, excluded, unsupportedFx, latest]
+      required: [income, spending, net, proceeds, knownGain, distributions, unknownBasis, records, incomeCount, spendingCount, uncertain, unmatched, noActivity, stale, excluded, unsupportedFx, latest]
       properties:
+        incomeCount: { type: integer, minimum: 0 }
+        spendingCount: { type: integer, minimum: 0 }
         income: { type: string, pattern: '^-?[0-9]+\.[0-9]{2}$' }
         spending: { type: string, pattern: '^-?[0-9]+\.[0-9]{2}$' }
         net: { type: string, pattern: '^-?[0-9]+\.[0-9]{2}$' }

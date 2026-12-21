@@ -77,7 +77,7 @@ credit,2026-04-11,Payment,100,USD,card_payment,,bill,
 	shop := r.find(t, "shop")
 	f.request("PUT", "transactions/"+shop.ID+"/classification", object{"correction": classification{Kind: "unclassified"}}, 200)
 	r = f.with(april).activity()
-	if r.Totals.Spending != "0.00" || r.Totals.Uncertain != 1 || !r.find(t, "shop").Corrected {
+	if r.Totals.Spending != "0.00" || r.Totals.SpendingCount != 0 || r.Totals.IncomeCount != 1 || r.Totals.Uncertain != 1 || !r.find(t, "shop").Corrected {
 		t.Fatal("stale correction")
 	}
 }

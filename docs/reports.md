@@ -26,6 +26,10 @@ Net is income less spending. The category list reconciles those two totals direc
 
 To reconcile a movement, use the same unique matching reference on its two sides. The selected period must contain exactly two eligible movement records on distinct accounts with equal and opposite nonzero amounts. Open the counterpart ID to inspect the other side. A missing side or reference is unmatched. Conflicting amounts, repeated references or a same-account pair are ambiguous. A filtered, excluded or hidden account cannot reveal a counterpart. Use a [classification correction](imports.md) to fix the kind, category or reference.
 
+The `incomeCount` and `spendingCount` fields count contributing records. A zero total can represent offsetting transactions. The UI offers links to the supporting records only when they exist. If all entries need review, use **Review classifications** before interpreting the totals.
+
+The Activity chart groups signed amounts from included USD records by day, or by month for periods longer than 62 days. It includes transfers and entries awaiting review, so money in and money out can differ from income and spending. Select a column or a date in the table to see the underlying rows. Search and record filters leave the period totals unchanged.
+
 ## Coverage and debt
 
 The coverage list gives each activity source's first and last recorded dates and row count for the period. A last activity date over 30 days before the end is stale. An empty period has no evidence of activity. A zero total alone does not establish a complete statement. Check unclassified amounts, missing counterparts and omitted accounts before using the totals.
@@ -44,6 +48,8 @@ Request `GET /overview` with the same filters. The response includes the activit
 Each measure reports its expected and known account counts, unconverted currency count, stale count and range of effective dates. `value` requires at least one eligible account and complete coverage. `knownValue` is the USD subtotal of available observations, or null when none are known. A zero observation counts. A stale observation still contributes with its date. Different dates can contribute to this current estimate. A missing statement, missing market value, absent exchange rate or unknown stake is never assigned a zero.
 
 ### History and changes
+
+Activity, portfolio and net worth charts have table views with the exact values. In **Portfolio**, select a symbol to see unit prices derived from the latest holdings statement on each observed date. PennyOS divides position value by quantity and rounds the result to cents. A missing value or holding leaves a gap. These are recorded estimates. PennyOS does not request a live price or infer trades between statements.
 
 History uses only actual authoritative observations in the requested range. For each date a net-worth point requires every contributing account to have a known USD value **on that date**. A portfolio point requires the corresponding investment accounts. A correction on a date supersedes the previous observation from that source. Incomplete points have null totals and retain their available observations. Dates with no observations have no row. No opening balance is reconstructed from transaction history.
 

@@ -17,6 +17,8 @@ type flowTotals struct {
 	Distributions string  `json:"distributions"`
 	UnknownBasis  int     `json:"unknownBasis"`
 	Records       int     `json:"records"`
+	IncomeCount   int     `json:"incomeCount"`
+	SpendingCount int     `json:"spendingCount"`
 	Uncertain     int     `json:"uncertain"`
 	Unmatched     int     `json:"unmatched"`
 	NoActivity    int     `json:"noActivity"`
@@ -209,6 +211,11 @@ func (r *activityReport) summarizeCategories() {
 		sums[line.Treatment] = sums[line.Treatment].Add(amount)
 		switch line.Treatment {
 		case "income", "spending":
+			if line.Treatment == "income" {
+				totals.IncomeCount++
+			} else {
+				totals.SpendingCount++
+			}
 			key := group{line.Treatment, line.Entry.Category}
 			categories[key] = categories[key].Add(amount)
 			counts[key]++
