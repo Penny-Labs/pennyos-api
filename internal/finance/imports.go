@@ -10,13 +10,18 @@ import (
 )
 
 type importRow struct {
-	Line      int         `json:"line"`
-	Original  sourceEntry `json:"original"`
-	Entry     entryData   `json:"entry"`
-	Action    string      `json:"action"`
-	Error     string      `json:"error,omitempty"`
-	Preserved bool        `json:"preserved"`
-	Previous  int         `json:"previousRevision"`
+	Position      *int            `json:"position,omitempty"`
+	Line          int             `json:"line"`
+	Original      sourceEntry     `json:"original"`
+	Entry         entryData       `json:"entry"`
+	Action        string          `json:"action"`
+	Error         string          `json:"error,omitempty"`
+	Preserved     bool            `json:"preserved"`
+	Previous      int             `json:"previousRevision"`
+	Rule          *ruleResult     `json:"rule,omitempty"`
+	Correction    *classification `json:"correction,omitempty"`
+	TransactionID string          `json:"transactionId,omitempty"`
+	Current       *classification `json:"current,omitempty"`
 }
 
 type counts struct {
@@ -30,16 +35,18 @@ type counts struct {
 }
 
 type importJob struct {
-	inline    []importRow
-	RowOffset int         `json:"rowOffset,omitempty"`
-	ID        string      `json:"id"`
-	AccountID string      `json:"accountId"`
-	SourceID  string      `json:"sourceId"`
-	CreatedAt time.Time   `json:"createdAt"`
-	AppliedAt *time.Time  `json:"appliedAt"`
-	Status    string      `json:"status"`
-	Counts    counts      `json:"counts"`
-	Rows      []importRow `json:"rows,omitempty"`
+	inline        []importRow
+	ReviewVersion int         `json:"reviewVersion"`
+	RowOffset     int         `json:"rowOffset,omitempty"`
+	FilteredTotal *int        `json:"filteredTotal,omitempty"`
+	ID            string      `json:"id"`
+	AccountID     string      `json:"accountId"`
+	SourceID      string      `json:"sourceId"`
+	CreatedAt     time.Time   `json:"createdAt"`
+	AppliedAt     *time.Time  `json:"appliedAt"`
+	Status        string      `json:"status"`
+	Counts        counts      `json:"counts"`
+	Rows          []importRow `json:"rows,omitempty"`
 }
 
 func invalidCSV(line int, message string) []importRow {
@@ -234,7 +241,7 @@ func recentImports(s *scope, _ *http.Request) (any, error) {
 	for _, a := range accounts {
 		ids = append(ids, a.ID)
 	}
-	rows, err := s.tx.Query(s.ctx, `SELECT id::text,account_id::text,source_id::text,created_at,applied_at,status,counts
+	rows, err := s.tx.Query(s.ctx, `SELECT id::text,account_id::text,source_id::text,created_at,applied_at,status,counts,review_version
         FROM pennyos.imports WHERE workspace_id=$1::uuid AND account_id::text=ANY($2)
         ORDER BY created_at DESC,id DESC LIMIT 50`, s.workspace, ids)
 	if err != nil {
@@ -244,7 +251,7 @@ func recentImports(s *scope, _ *http.Request) (any, error) {
 	jobs := []importJob{}
 	for rows.Next() {
 		var job importJob
-		if err := rows.Scan(&job.ID, &job.AccountID, &job.SourceID, &job.CreatedAt, &job.AppliedAt, &job.Status, &job.Counts); err != nil {
+		if err := rows.Scan(&job.ID, &job.AccountID, &job.SourceID, &job.CreatedAt, &job.AppliedAt, &job.Status, &job.Counts, &job.ReviewVersion); err != nil {
 			return nil, err
 		}
 		jobs = append(jobs, job)
@@ -254,10 +261,10 @@ func recentImports(s *scope, _ *http.Request) (any, error) {
 
 func (s *scope) loadImport(id string) (importJob, *account, error) {
 	var job importJob
-	err := s.tx.QueryRow(s.ctx, `SELECT id::text,account_id::text,source_id::text,created_at,applied_at,status,counts,
+	err := s.tx.QueryRow(s.ctx, `SELECT id::text,account_id::text,source_id::text,created_at,applied_at,status,counts,review_version,
         CASE WHEN jsonb_typeof(rows)='array' THEN rows END
         FROM pennyos.imports WHERE workspace_id=$1::uuid AND id::text=$2`, s.workspace, id).
-		Scan(&job.ID, &job.AccountID, &job.SourceID, &job.CreatedAt, &job.AppliedAt, &job.Status, &job.Counts, &job.inline)
+		Scan(&job.ID, &job.AccountID, &job.SourceID, &job.CreatedAt, &job.AppliedAt, &job.Status, &job.Counts, &job.ReviewVersion, &job.inline)
 	if err != nil {
 		return job, nil, err
 	}
@@ -283,6 +290,9 @@ func applyImport(s *scope, r *http.Request) (any, error) {
 		return s.importPage(job, false)
 	case "invalid":
 		return nil, invalid("invalid_preview")
+	}
+	if err := s.checkReview(job); err != nil {
+		return nil, err
 	}
 
 	applied, err := s.applyRows(job, a)

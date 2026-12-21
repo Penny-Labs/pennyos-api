@@ -905,6 +905,23 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RecordID" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/categories:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+    get:
+      operationId: accountCategories
+      summary: Suggest frequently used categories from this account's current activity and rules
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Suggestions in order of frequency. Other category names are also accepted.
+          content:
+            application/json:
+              schema: { type: array, maxItems: 50, items: { type: string } }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/transactions/{entryId}:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -1084,10 +1101,51 @@ paths:
     get:
       operationId: readImport
       parameters:
+        - $ref: "#/components/parameters/ImportFilter"
         - $ref: "#/components/parameters/ImportOffset"
         - $ref: "#/components/parameters/ImportLimit"
       summary: Read saved decisions with errors first, then in statement order
       security: [{ session: [] }]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportJob" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: discardImport
+      summary: Delete an unapplied preview and its decisions
+      security: [{ session: [] }]
+      parameters:
+        - $ref: "#/components/parameters/ReviewVersion"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordID" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/imports/{importId}/classification:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/ImportID"
+    put:
+      operationId: editPreview
+      summary: Categorize a new or changed transaction before applying the statement
+      security: [{ session: [] }]
+      parameters:
+        - $ref: "#/components/parameters/ImportFilter"
+        - $ref: "#/components/parameters/ReviewVersion"
+        - $ref: "#/components/parameters/ImportOffset"
+        - $ref: "#/components/parameters/ImportLimit"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreviewEdit" }
       responses:
         "200":
           description: Success
@@ -1104,6 +1162,8 @@ paths:
     post:
       operationId: applyImport
       parameters:
+        - $ref: "#/components/parameters/ImportFilter"
+        - $ref: "#/components/parameters/ReviewVersion"
         - $ref: "#/components/parameters/ImportOffset"
         - $ref: "#/components/parameters/ImportLimit"
       summary: Apply a valid preview atomically or return its saved result
@@ -1241,6 +1301,16 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    ReviewVersion:
+      name: version
+      in: query
+      description: Supply the latest reviewVersion to change, discard or apply an edited preview.
+      schema: { type: integer, minimum: 0, default: 0 }
+    ImportFilter:
+      name: filter
+      in: query
+      description: Show matching decisions across the entire preview or applied import. Uses the current classification where available. Filtering only affects the response.
+      schema: { type: string, enum: [unclassified, uncategorized, duplicates] }
     ImportOffset:
       name: offset
       in: query
@@ -1461,6 +1531,22 @@ components:
           enum: [income, expense, refund, transfer, card_payment, loan_payment, sale, buy, dividend, reinvestment, deposit, withdrawal, owner_contribution, owner_withdrawal, interest, distribution, unclassified]
         category: { type: string, maxLength: 80 }
         reference: { type: string, maxLength: 120 }
+    RuleResult:
+      type: object
+      required: [id, name, kind, category]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        kind: { type: string }
+        category: { type: string }
+    PreviewEdit:
+      allOf:
+        - $ref: "#/components/schemas/ClassificationInput"
+        - type: object
+          required: [position, line]
+          properties:
+            position: { type: integer, minimum: 0, description: Absolute zero-based row position }
+            line: { type: integer, minimum: 1, description: Physical CSV line number from this decision }
     ClassificationInput:
       oneOf:
         - type: object
@@ -1520,6 +1606,7 @@ components:
         observedAt: { type: string, format: date-time }
         entry: { $ref: "#/components/schemas/Entry" }
         corrected: { type: boolean }
+        rule: { $ref: "#/components/schemas/RuleResult" }
         history: { type: array, items: { $ref: "#/components/schemas/Revision" } }
     ImportInput:
       type: object
@@ -1617,13 +1704,14 @@ components:
             required: [line, action, original, entry]
             properties:
               line: { type: integer }
+              rule: { $ref: "#/components/schemas/RuleResult" }
               action: { type: string, enum: [ready, error] }
               original: { $ref: "#/components/schemas/RawEntry" }
               entry: { $ref: "#/components/schemas/RawEntry" }
               error: { type: string }
     ImportJob:
       type: object
-      required: [id, accountId, sourceId, createdAt, appliedAt, status, counts]
+      required: [id, accountId, sourceId, createdAt, appliedAt, status, counts, reviewVersion]
       properties:
         id: { type: string, format: uuid }
         accountId: { type: string, format: uuid }
@@ -1642,6 +1730,8 @@ components:
             failed: { type: integer }
             preserved: { type: integer }
             processed: { type: integer }
+        reviewVersion: { type: integer, minimum: 0 }
+        filteredTotal: { type: integer, minimum: 0, description: Matching rows across all pages when a filter is active }
         rowOffset: { type: integer, minimum: 0, default: 0, description: Starting index of this page }
         rows:
           type: array
@@ -1650,6 +1740,7 @@ components:
             type: object
             required: [line, action, original, entry, preserved, previousRevision]
             properties:
+              position: { type: integer, minimum: 0, description: Absolute zero-based position for edits from a filtered page }
               line: { type: integer }
               action: { type: string, enum: [insert, update, duplicate, error] }
               original: { $ref: "#/components/schemas/RawEntry" }
@@ -1657,6 +1748,10 @@ components:
               error: { type: string }
               preserved: { type: boolean }
               previousRevision: { type: integer }
+              correction: { $ref: "#/components/schemas/Classification" }
+              rule: { $ref: "#/components/schemas/RuleResult" }
+              current: { $ref: "#/components/schemas/Classification" }
+              transactionId: { type: string, format: uuid }
     RecordID:
       type: object
       required: [id]

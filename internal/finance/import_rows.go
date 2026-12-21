@@ -36,7 +36,17 @@ func (s *scope) importPage(job importJob, errorsFirst bool) (importJob, error) {
 		return job, invalid("invalid_selection")
 	}
 	job.RowOffset = offset
-	job.Rows, err = s.readRows(job, offset, limit, errorsFirst && job.Counts.Failed > 0)
+	if filters, ok := s.query["filter"]; ok && (job.Status == "preview" || job.Status == "applied") {
+		if len(filters) != 1 {
+			return job, invalid("invalid_selection")
+		}
+		err = s.filteredRows(&job, filters[0], offset, limit)
+	} else {
+		job.Rows, err = s.readRows(job, offset, limit, errorsFirst && job.Counts.Failed > 0)
+	}
+	if err == nil && (job.Status == "applied" || job.Status == "preview" && job.Counts.Preserved+job.Counts.Duplicates > 0) {
+		err = s.attachActivity(job)
+	}
 	return job, err
 }
 

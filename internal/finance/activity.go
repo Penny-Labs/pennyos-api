@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 )
 
 type classification struct {
@@ -42,15 +43,16 @@ type revision struct {
 }
 
 type transaction struct {
-	ID         string     `json:"id"`
-	AccountID  string     `json:"accountId"`
-	SourceID   string     `json:"sourceId"`
-	Revision   int        `json:"revision"`
-	ImportID   string     `json:"importId,omitempty"`
-	ObservedAt time.Time  `json:"observedAt"`
-	Entry      entryData  `json:"entry"`
-	Corrected  bool       `json:"corrected"`
-	History    []revision `json:"history,omitempty"`
+	ID         string      `json:"id"`
+	AccountID  string      `json:"accountId"`
+	SourceID   string      `json:"sourceId"`
+	Revision   int         `json:"revision"`
+	ImportID   string      `json:"importId,omitempty"`
+	ObservedAt time.Time   `json:"observedAt"`
+	Entry      entryData   `json:"entry"`
+	Corrected  bool        `json:"corrected"`
+	Rule       *ruleResult `json:"rule,omitempty"`
+	History    []revision  `json:"history,omitempty"`
 }
 
 func (c *classification) normalize() string {
@@ -115,14 +117,16 @@ func (entry *entryData) normalize(currency, today string) string {
 // each account/source and the input, so it pairs every changed parent with
 // exactly one revision regardless of the order of INSERT ... RETURNING.
 const writeEntries = `WITH batch AS (
-    SELECT value->'entry'->>'externalId' AS external_id, value->'entry' AS data, value->'original' AS original
+    SELECT value->'entry'->>'externalId' AS external_id, value->'entry' AS data, value->'original' AS original,
+        value->'correction' AS correction,value->'rule' AS rule_result
     FROM jsonb_array_elements($5::jsonb)
     WHERE value->>'action' IN ('insert','update')
 ), changed AS (
-    INSERT INTO pennyos.activity(workspace_id,account_id,source_id,external_id)
-        SELECT $1::uuid,$2::uuid,$3::uuid,external_id FROM batch
+    INSERT INTO pennyos.activity(workspace_id,account_id,source_id,external_id,correction,rule_result)
+        SELECT $1::uuid,$2::uuid,$3::uuid,external_id,correction,rule_result FROM batch
     ON CONFLICT (workspace_id,account_id,source_id,external_id)
-        DO UPDATE SET revision=activity.revision+1
+        DO UPDATE SET revision=activity.revision+1,correction=COALESCE(activity.correction,excluded.correction),
+            rule_result=excluded.rule_result
     RETURNING id,revision,external_id
 )
 INSERT INTO pennyos.activity_revisions(workspace_id,account_id,source_id,entry_id,revision,
@@ -155,7 +159,7 @@ func (s *scope) activityFor(accounts []*account, from, through string) ([]transa
 		return entries, nil
 	}
 	rows, err := s.tx.Query(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
-        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction
+        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result
         FROM pennyos.activity t
         JOIN pennyos.activity_revisions r ON r.workspace_id=t.workspace_id
             AND r.entry_id=t.id AND r.revision=t.revision
@@ -169,17 +173,15 @@ func (s *scope) activityFor(accounts []*account, from, through string) ([]transa
 	for rows.Next() {
 		var e transaction
 		var correction *classification
-		err = rows.Scan(&e.ID, &e.AccountID, &e.SourceID, &e.Revision, &e.ImportID, &e.ObservedAt, &e.Entry, &correction)
+		err = rows.Scan(&e.ID, &e.AccountID, &e.SourceID, &e.Revision, &e.ImportID, &e.ObservedAt, &e.Entry, &correction, &e.Rule)
 		if err != nil {
 			return nil, err
 		}
 		if allowed[e.AccountID] != e.SourceID {
 			continue
 		}
-		if correction != nil {
-			e.Entry.classification = *correction
-			e.Corrected = true
-		}
+		e.Entry.classification = e.Entry.classified(e.Rule, correction)
+		e.Corrected = correction != nil
 		entries = append(entries, e)
 	}
 	return entries, rows.Err()
@@ -191,6 +193,32 @@ func accountTransactions(s *scope, r *http.Request) (any, error) {
 		return nil, err
 	}
 	return s.activityFor([]*account{a}, "0001-01-01", s.today)
+}
+
+// Suggest familiar spellings without loading an account's full history.
+// A deliberately cleared category takes precedence over rule and source.
+func accountCategories(s *scope, r *http.Request) (any, error) {
+	a, err := s.account(chi.URLParam(r, "accountId"))
+	if err != nil {
+		return nil, err
+	}
+	source := a.authority("activity")
+	if source == "" {
+		return nil, invalid("activity_unsupported")
+	}
+	rows, err := s.tx.Query(s.ctx, `WITH labels AS (
+		SELECT COALESCE(t.correction->>'category', NULLIF(t.rule_result->>'category',''), r.data->>'category') AS category
+		FROM pennyos.activity t JOIN pennyos.activity_revisions r
+			ON (r.workspace_id,r.entry_id,r.revision)=(t.workspace_id,t.id,t.revision)
+		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid
+		UNION ALL
+		SELECT definition->>'category' FROM pennyos.transaction_rules WHERE workspace_id=$1::uuid AND account_id=$2::uuid
+	)
+	SELECT category FROM labels WHERE category<>'' GROUP BY category ORDER BY count(*) DESC,category LIMIT 50`, s.workspace, a.ID, source)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func addTransaction(s *scope, r *http.Request) (any, error) {
@@ -230,11 +258,11 @@ func (s *scope) transaction(id string) (transaction, error) {
 	var e transaction
 	var correction *classification
 	err := s.tx.QueryRow(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
-        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction
+        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result
         FROM pennyos.activity t JOIN pennyos.activity_revisions r
         ON r.workspace_id=t.workspace_id AND r.entry_id=t.id AND r.revision=t.revision
         WHERE t.workspace_id=$1::uuid AND t.id::text=$2`, s.workspace, id).
-		Scan(&e.ID, &e.AccountID, &e.SourceID, &e.Revision, &e.ImportID, &e.ObservedAt, &e.Entry, &correction)
+		Scan(&e.ID, &e.AccountID, &e.SourceID, &e.Revision, &e.ImportID, &e.ObservedAt, &e.Entry, &correction, &e.Rule)
 	if err != nil {
 		return e, err
 	}
@@ -245,10 +273,8 @@ func (s *scope) transaction(id string) (transaction, error) {
 	if a.authority("activity") != e.SourceID {
 		return e, missing
 	}
-	if correction != nil {
-		e.Corrected = true
-		e.Entry.classification = *correction
-	}
+	e.Entry.classification = e.Entry.classified(e.Rule, correction)
+	e.Corrected = correction != nil
 	rows, err := s.tx.Query(s.ctx, `SELECT revision,COALESCE(import_id::text,''),observed_at,original
         FROM pennyos.activity_revisions WHERE workspace_id=$1::uuid AND entry_id=$2::uuid ORDER BY revision DESC`, s.workspace, e.ID)
 	if err != nil {
@@ -281,10 +307,10 @@ func correctTransaction(s *scope, r *http.Request) (any, error) {
 	if err != nil || input.Reset == (input.Correction != nil) {
 		return nil, invalid("invalid_classification")
 	}
-	if input.Correction != nil && input.Correction.normalize() != "" {
+	if c := input.Correction; c != nil && (c.normalize() != "" || e.Entry.Basis != nil && c.Kind != "sale") {
 		return nil, invalid("invalid_classification")
 	}
-	_, err = s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET correction=$1 WHERE workspace_id=$2::uuid AND id=$3::uuid`,
+	_, err = s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET correction=$1,rule_result=NULL WHERE workspace_id=$2::uuid AND id=$3::uuid`,
 		input.Correction, s.workspace, e.ID)
 	if err != nil {
 		return nil, err

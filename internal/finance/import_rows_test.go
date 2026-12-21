@@ -89,8 +89,16 @@ func TestLegacyInlinePreview(t *testing.T) {
 	check(t, err)
 	_, err = f.admin.Exec(t.Context(), "DELETE FROM pennyos.import_rows WHERE import_id=$1", job.ID)
 	check(t, err)
-	part := decode[importJob](t, f.with("limit=1&offset=1").request("GET", "imports/"+job.ID, nil, 200))
-	if len(part.Rows) != 1 || part.Rows[0].Entry.Description != "Second" || f.apply(job).Counts.Processed != 2 {
+	path := "imports/" + job.ID
+	part := decode[importJob](t, f.with("limit=1&offset=1").request("GET", path, nil, 200))
+	if len(part.Rows) != 1 || part.Rows[0].Entry.Description != "Second" {
 		t.Fatal("failed to reload legacy rows")
+	}
+	filtered := decode[importJob](t, f.with("filter=uncategorized&limit=1&offset=1").request("GET", path, nil, 200))
+	edit := object{"position": *filtered.Rows[0].Position, "line": filtered.Rows[0].Line, "correction": classification{Kind: "income", Category: "Commission"}}
+	f.request("PUT", path+"/classification", edit, 200)
+	applied := decode[importJob](t, f.with("version=1").request("POST", path+"/apply", object{}, 200))
+	if applied.Counts.Processed != 2 || applied.Rows[1].Current.Category != "Commission" || applied.Rows[0].Current.Category != "" {
+		t.Fatal("failed to edit and apply a legacy preview")
 	}
 }
