@@ -50,6 +50,7 @@ func Register(router chi.Router, access *identity.Service) {
 		handle := func(method, path string, status int, fn operation) {
 			r.Method(method, path, handler(access, status, fn))
 		}
+		handle("GET", "/overview", 200, getOverview)
 		handle("GET", "/activity", 200, getActivity)
 		handle("GET", "/businesses", 200, listBusinesses)
 		handle("POST", "/businesses", 201, createBusiness)

@@ -31,3 +31,22 @@ To reconcile a movement, use the same unique matching reference on its two sides
 The coverage list gives each activity source's first and last recorded dates and row count for the period. A last activity date over 30 days before the end is stale. An empty period has no evidence of activity. A zero total alone does not establish a complete statement. Check unclassified amounts, missing counterparts and omitted accounts before using the totals.
 
 Gross debt is the sum of known included card, loan and other liability balances through the selected end date. When none are known the total is unknown. Each debt carries its effective date, staleness, payment record IDs and any link to an asset that already deducts it. Gross debt still includes those linked obligations. Recording a payment never fabricates a new dated balance.
+
+## What is the selected position worth?
+
+Request `GET /overview` with the same filters. The response includes the activity totals above, account composition, portfolio and net worth, dated observations, and changes. Start with `composition`. Each line includes the account, its authoritative source, positions when available and the reason it contributes or stays out.
+
+1. Resolve the union of accounts in selected views and apply the optional account filter. Excluded accounts contribute nothing. A personal stake stays out whenever its underlying business view is selected, even if a narrower account filter leaves out some business accounts. Choose Personal without that business to review the stake.
+2. Take the latest authoritative value on or before the end date. For reported equity, holdings are supporting detail only. For component valuation, use the sum of the complete positions statement, including any cash position. An explicit unknown replaces a previous known observation. Missing or mismatched basis does not change market value.
+3. Add signed assets, including overdrafts. Deduct positive balances owed. A liability linked to a selected, included parent stays in gross debt and contributes nothing separately to net worth. If that parent has no valuation the position remains incomplete. When the parent is excluded or outside the filter the debt stands on its own.
+4. The portfolio is the subset of brokerage, retirement and HSA values already reflected in assets. Cash in these accounts is part of equity. Never add the portfolio to the asset total a second time.
+
+Each measure reports its expected and known account counts, unconverted currency count, stale count and range of effective dates. `value` requires at least one eligible account and complete coverage. `knownValue` is the USD subtotal of available observations, or null when none are known. A zero observation counts. A stale observation still contributes with its date. Different dates can contribute to this current estimate. A missing statement, missing market value, absent exchange rate or unknown stake is never assigned a zero.
+
+### History and changes
+
+History uses only actual authoritative observations in the requested range. For each date a net-worth point requires every contributing account to have a known USD value **on that date**. A portfolio point requires the corresponding investment accounts. A correction on a date supersedes the previous observation from that source. Incomplete points have null totals and retain their available observations. Dates with no observations have no row. No opening balance is reconstructed from transaction history.
+
+`netChange` and `portfolioChange` compare the first and last complete snapshots in range for the relevant measure. The response gives both dates and the signed changes by account. Fewer than two complete dates means the change is unavailable. Transfer activity, deposits and withdrawals can all change portfolio value. The difference is not an investment return. Historical reports apply today's account inclusion, ownership, method and verified source selections to the recorded observations.
+
+To verify these results on a disposable, migrated database, run `go test -count=1 -v ./internal/finance` with both test URLs. The combined example checks $235,525.50 in assets less $2,625 in separately deducted debt for $232,900.50 net worth. Its $29,350.50 portfolio is already in the asset total. A $60,000 mortgage already reflected in property equity takes gross debt to $62,625 and does not reduce net worth again.
