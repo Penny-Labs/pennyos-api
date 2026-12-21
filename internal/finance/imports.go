@@ -82,9 +82,15 @@ func (s *scope) plan(accountID, src string, rows []importRow) error {
 	if len(ids) == 0 {
 		return nil
 	}
+	// Look up each current revision by its full key. An unconstrained join
+	// can scan a freshly imported account once per batch before PostgreSQL
+	// has statistics for it.
 	existing, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.revision,t.correction IS NOT NULL,r.data
-        FROM pennyos.activity t JOIN pennyos.activity_revisions r ON r.workspace_id=t.workspace_id
-            AND r.entry_id=t.id AND r.revision=t.revision
+        FROM pennyos.activity t
+        CROSS JOIN LATERAL (
+            SELECT data FROM pennyos.activity_revisions
+            WHERE workspace_id=$1::uuid AND entry_id=t.id AND revision=t.revision LIMIT 1
+        ) r
         WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid AND t.external_id=ANY($4)`,
 		s.workspace, accountID, src, ids)
 	if err != nil {

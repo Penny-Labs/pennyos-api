@@ -66,7 +66,9 @@ func (s *scope) readRows(job importJob, offset, limit int, errorsFirst bool) ([]
 		return rows[offset : offset+limit], nil
 	}
 	query := "SELECT decision FROM pennyos.import_rows WHERE workspace_id=$1::uuid AND import_id=$2::uuid"
-	order := " AND position >= $3 ORDER BY position LIMIT $4"
+	// Bound the index range explicitly. Before PostgreSQL analyzes a new
+	// import, LIMIT alone can cause a scan and sort of every remaining row.
+	order := " AND position >= $3::bigint AND position < $3::bigint + $4::bigint ORDER BY position"
 	if errorsFirst {
 		order = " ORDER BY ((decision->>'action')='error') DESC,position OFFSET $3 LIMIT $4"
 	}

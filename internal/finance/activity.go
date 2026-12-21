@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 )
 
 type classification struct {
@@ -112,33 +111,34 @@ func (entry *entryData) normalize(currency, today string) string {
 	return ""
 }
 
-// Every entry revision and its parent pointer advance in one statement.
-// The workspace write lock prevents a preview decision from racing an apply.
-const writeEntry = `WITH changed AS (
+// Write a bounded batch in one statement. The external ID is unique within
+// each account/source and the input, so it pairs every changed parent with
+// exactly one revision regardless of the order of INSERT ... RETURNING.
+const writeEntries = `WITH batch AS (
+    SELECT value->'entry'->>'externalId' AS external_id, value->'entry' AS data, value->'original' AS original
+    FROM jsonb_array_elements($5::jsonb)
+    WHERE value->>'action' IN ('insert','update')
+), changed AS (
     INSERT INTO pennyos.activity(workspace_id,account_id,source_id,external_id)
-        VALUES($1::uuid,$2::uuid,$3::uuid,$4)
+        SELECT $1::uuid,$2::uuid,$3::uuid,external_id FROM batch
     ON CONFLICT (workspace_id,account_id,source_id,external_id)
         DO UPDATE SET revision=activity.revision+1
-    RETURNING id,revision
+    RETURNING id,revision,external_id
 )
 INSERT INTO pennyos.activity_revisions(workspace_id,account_id,source_id,entry_id,revision,
     import_id,effective,amount,data,original)
-SELECT $1::uuid,$2::uuid,$3::uuid,id,revision,NULLIF($5,'')::uuid,
-    $6::text::date,$7::text::numeric,$8::jsonb,$9::jsonb FROM changed`
+SELECT $1::uuid,$2::uuid,$3::uuid,id,revision,NULLIF($4,'')::uuid,
+    (data->>'date')::date,(data->>'amount')::numeric,data,original
+FROM changed JOIN batch USING (external_id)`
 
 func (s *scope) persistRows(a *account, src, job string, rows []importRow) error {
-	batch := &pgx.Batch{}
 	for _, row := range rows {
-		if row.Action != "insert" && row.Action != "update" {
-			continue
+		if row.Action == "insert" || row.Action == "update" {
+			_, err := s.tx.Exec(s.ctx, writeEntries, s.workspace, a.ID, src, job, rows)
+			return err
 		}
-		e := row.Entry
-		batch.Queue(writeEntry, s.workspace, a.ID, src, e.ExternalID, job, e.Date, e.Amount, e, row.Original)
 	}
-	if batch.Len() == 0 {
-		return nil
-	}
-	return s.tx.SendBatch(s.ctx, batch).Close()
+	return nil
 }
 
 func (s *scope) activityFor(accounts []*account, from, through string) ([]transaction, error) {
