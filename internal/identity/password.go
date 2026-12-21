@@ -131,10 +131,11 @@ func (s *Service) IssueSetup(ctx context.Context, email string, reset bool) (str
 }
 
 type setupDetails struct {
-	Kind         string
-	PasswordHash []byte
-	TOTPSecret   string
-	GrantHash    []byte
+	WorkspaceName string
+	Kind          string
+	PasswordHash  []byte
+	TOTPSecret    string
+	GrantHash     []byte
 }
 
 type setupResult struct {
@@ -142,9 +143,17 @@ type setupResult struct {
 	TOTPURI    string `json:"totpUri"`
 }
 
-func (s *Service) startSetup(ctx context.Context, token, password, kind string) (setupResult, error) {
+func (s *Service) startSetup(ctx context.Context, token, password, kind, name string) (setupResult, error) {
 	if kind != "enroll" && kind != "reset" {
 		return setupResult{}, errInvalid
+	}
+	if kind == "enroll" {
+		if name == "" {
+			name = "Personal"
+		}
+		if !validName(name) {
+			return setupResult{}, errInvalid
+		}
 	}
 	hash, err := s.makePassword(ctx, password)
 	if err != nil {
@@ -176,7 +185,7 @@ func (s *Service) startSetup(ctx context.Context, token, password, kind string) 
 			return err
 		}
 		details, err := json.Marshal(setupDetails{
-			Kind: kind, PasswordHash: hash, TOTPSecret: key.Secret(), GrantHash: digest(token),
+			Kind: kind, WorkspaceName: name, PasswordHash: hash, TOTPSecret: key.Secret(), GrantHash: digest(token),
 		})
 		if err != nil {
 			return err
@@ -224,7 +233,7 @@ func (s *Service) finishSetup(ctx context.Context, token, code string) ([]string
 			if _, err := tx.Exec(ctx, `DELETE FROM pennyos.passkeys WHERE user_id = $1::uuid`, a.id); err != nil {
 				return err
 			}
-		} else if err := provisionWorkspace(ctx, tx, a.id); err != nil {
+		} else if _, err := provisionWorkspace(ctx, tx, a.id, details.WorkspaceName); err != nil {
 			return err
 		}
 		if err := revokeCredentials(ctx, tx, a.id); err != nil {

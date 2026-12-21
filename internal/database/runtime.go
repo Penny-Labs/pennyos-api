@@ -41,7 +41,7 @@ func ProvisionRuntime(ctx context.Context, admin *pgxpool.Config, password strin
 	if err != nil {
 		return errors.New("connect to PostgreSQL for runtime role setup")
 	}
-	defer conn.Close(ctx)
+	defer func() { _ = conn.Close(ctx) }()
 
 	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(70924482835621)`); err != nil {
@@ -75,6 +75,6 @@ func ProvisionRuntime(ctx context.Context, admin *pgxpool.Config, password strin
 	if err != nil {
 		return errors.New("connect with the existing pennyos_runtime login and supplied password")
 	}
-	defer runtimeConn.Close(ctx)
+	defer func() { _ = runtimeConn.Close(ctx) }()
 	return CheckRuntime(ctx, runtimeConn)
 }

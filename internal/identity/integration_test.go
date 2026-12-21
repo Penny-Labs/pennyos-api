@@ -46,7 +46,7 @@ func TestLocalIdentityAndWorkspaceIsolation(t *testing.T) {
 	}
 	admin, err := pgx.Connect(ctx, adminURL)
 	must(t, err)
-	defer admin.Close(ctx)
+	defer func() { _ = admin.Close(ctx) }()
 	if err := database.CheckRuntime(ctx, admin); err == nil {
 		t.Fatal("migration role was accepted as a runtime role")
 	}
@@ -87,8 +87,8 @@ func TestLocalIdentityAndWorkspaceIsolation(t *testing.T) {
 	}
 	finishSetup := func(grant, kind string) (string, []string) {
 		t.Helper()
-		setup := decodeFixture[setupResult](t, post("/auth/setup/start", setupInput{grant, fixturePassword, kind}, nil, http.StatusOK))
-		retry := decodeFixture[setupResult](t, post("/auth/setup/start", setupInput{grant, fixturePassword, kind}, nil, http.StatusOK))
+		setup := decodeFixture[setupResult](t, post("/auth/setup/start", setupInput{Token: grant, Password: fixturePassword, Kind: kind, WorkspaceName: "My first home"}, nil, http.StatusOK))
+		retry := decodeFixture[setupResult](t, post("/auth/setup/start", setupInput{Token: grant, Password: fixturePassword, Kind: kind, WorkspaceName: "My first home"}, nil, http.StatusOK))
 		post("/auth/setup/finish", codeInput{setup.SetupToken, "000000"}, nil, http.StatusUnauthorized)
 		uri, err := url.Parse(retry.TOTPURI)
 		must(t, err)
@@ -139,28 +139,53 @@ func TestLocalIdentityAndWorkspaceIsolation(t *testing.T) {
 			t.Fatalf("retried setup created %d owner memberships", memberships)
 		}
 	}
-	aliceFlags := decodeFixture[features](t, post("/workspace/features/household/activate", nil, alice, http.StatusOK))
-	bobFlags := decodeFixture[features](t, post("/workspace/features/business/activate", nil, bob, http.StatusOK))
+	alicePath := "/workspaces/" + aliceView.WorkspaceID
+	bobPath := "/workspaces/" + bobView.WorkspaceID
+	another := decodeFixture[workspaceContext](t, post("/workspaces", map[string]string{"name": "  Family  "}, alice, http.StatusCreated))
+	if another.Name != "Family" || another.UserID != aliceView.UserID || another.Features != (features{Personal: true}) {
+		t.Fatalf("unexpected created workspace %+v", another)
+	}
+	post("/workspaces", map[string]string{"name": "family"}, alice, http.StatusConflict)
+	post("/workspaces", map[string]string{"name": "  "}, alice, http.StatusBadRequest)
+	post("/workspaces", map[string]string{"name": "Ignored", "userId": bobView.UserID}, alice, http.StatusBadRequest)
+	picker := decodeFixture[[]workspaceContext](t, request(http.MethodGet, "/workspaces", nil, alice, http.StatusOK))
+	if len(picker) != 2 || picker[0] != aliceView || picker[0].Name != "My first home" || picker[1] != another {
+		t.Fatalf("incorrect picker: %+v", picker)
+	}
+	otherPath := "/workspaces/" + another.WorkspaceID
+	request(http.MethodGet, otherPath, nil, bob, http.StatusForbidden)
+	request(http.MethodGet, bobPath, nil, alice, http.StatusForbidden)
+	request(http.MethodGet, otherPath, nil, alice, http.StatusOK)
+	enable := map[string]bool{"previous": false, "enabled": true}
+	request(http.MethodPut, otherPath+"/features/business", enable, bob, http.StatusForbidden)
+	request(http.MethodPut, otherPath+"/features/business", enable, alice, http.StatusOK)
+	request(http.MethodPut, otherPath+"/features/business", enable, alice, http.StatusConflict)
+	request(http.MethodPut, otherPath+"/features/business", map[string]bool{"previous": true, "enabled": false}, alice, http.StatusOK)
+	aliceFlags := decodeFixture[features](t, request(http.MethodPut, alicePath+"/features/household", enable, alice, http.StatusOK))
+	bobFlags := decodeFixture[features](t, request(http.MethodPut, bobPath+"/features/business", enable, bob, http.StatusOK))
 	if aliceFlags != (features{Personal: true, Household: true}) || bobFlags != (features{Personal: true, Business: true}) {
 		t.Fatalf("activations were not independent: %+v %+v", aliceFlags, bobFlags)
 	}
-	both := decodeFixture[features](t, post("/workspace/features/business/activate", nil, alice, http.StatusOK))
+	both := decodeFixture[features](t, request(http.MethodPut, alicePath+"/features/business", enable, alice, http.StatusOK))
 	if both != (features{Personal: true, Household: true, Business: true}) {
 		t.Fatalf("the second activation changed the first flag: %+v", both)
 	}
 
-	aliceConnection := decodeFixture[connection](t, post("/connections", map[string]string{"label": "Alice fixture"}, alice, http.StatusCreated))
-	bobConnection := decodeFixture[connection](t, post("/connections", map[string]string{"label": "Bob fixture"}, bob, http.StatusCreated))
-	list := decodeFixture[[]connection](t, request(http.MethodGet, "/connections", nil, bob, http.StatusOK))
+	aliceConnection := decodeFixture[connection](t, post(alicePath+"/connections", map[string]string{"label": "Alice fixture"}, alice, http.StatusCreated))
+	bobConnection := decodeFixture[connection](t, post(bobPath+"/connections", map[string]string{"label": "Bob fixture"}, bob, http.StatusCreated))
+	list := decodeFixture[[]connection](t, request(http.MethodGet, bobPath+"/connections", nil, bob, http.StatusOK))
 	if len(list) != 1 || list[0].ID != bobConnection.ID {
 		t.Fatal("connection listing crossed the workspace boundary")
 	}
-	alicePath := "/connections/" + aliceConnection.ID
-	bobPath := "/connections/" + bobConnection.ID
-	request(http.MethodGet, alicePath, nil, bob, http.StatusNotFound)
-	request(http.MethodDelete, alicePath, nil, bob, http.StatusNotFound)
-	post(alicePath+"/rotate", nil, bob, http.StatusNotFound)
-	post("/connections", map[string]string{"label": "injected", "credentialReference": aliceConnection.ID}, bob, http.StatusBadRequest)
+	originalID := bobPath + "/connections/" + aliceConnection.ID
+	request(http.MethodGet, otherPath+"/connections/"+aliceConnection.ID, nil, alice, http.StatusNotFound)
+	request(http.MethodGet, alicePath+"/connections", nil, bob, http.StatusForbidden)
+	alicePath += "/connections/" + aliceConnection.ID
+	bobPath += "/connections/" + bobConnection.ID
+	request(http.MethodGet, originalID, nil, bob, http.StatusNotFound)
+	request(http.MethodDelete, originalID, nil, bob, http.StatusNotFound)
+	post(originalID+"/rotate", nil, bob, http.StatusNotFound)
+	post("/workspaces/"+bobView.WorkspaceID+"/connections", map[string]string{"label": "injected", "credentialReference": aliceConnection.ID}, bob, http.StatusBadRequest)
 	post(alicePath+"/fixture-read", nil, alice, http.StatusNoContent)
 	readCredential := func() []byte {
 		var ciphertext []byte
@@ -194,7 +219,7 @@ func TestLocalIdentityAndWorkspaceIsolation(t *testing.T) {
 		t.Fatal("a completed transaction left workspace scope on the pooled connection")
 	}
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		_, err := scopedWorkspace(ctx, tx, bobView.UserID)
+		_, err := scopedWorkspace(ctx, tx, bobView.UserID, bobView.WorkspaceID)
 		if err != nil {
 			return err
 		}
@@ -240,7 +265,7 @@ func TestLocalIdentityAndWorkspaceIsolation(t *testing.T) {
 	_, err = admin.Exec(ctx, "DELETE FROM pennyos.memberships WHERE user_id = $1::uuid", bobView.UserID)
 	must(t, err)
 	request(http.MethodGet, "/workspace", nil, bob, http.StatusForbidden)
-	post("/workspace/features/household/activate", nil, bob, http.StatusForbidden)
+	request(http.MethodPut, "/workspaces/"+bobView.WorkspaceID+"/features/household", enable, bob, http.StatusForbidden)
 	if err := s.executeFixtureRead(ctx, intent); !errors.Is(err, errForbidden) {
 		t.Fatalf("job with revoked membership was not denied: %v", err)
 	}
@@ -256,6 +281,10 @@ func TestLocalIdentityAndWorkspaceIsolation(t *testing.T) {
 		t.Fatal("recovery changed the workspace or its feature settings")
 	}
 
+	secondSession := signIn(aliceEmail, secret)
+	post("/auth/logout-all", nil, alice, http.StatusNoContent)
+	request(http.MethodGet, "/workspaces", nil, secondSession, http.StatusUnauthorized)
+	request(http.MethodGet, "/workspaces", nil, alice, http.StatusUnauthorized)
 	operatorReset, err := s.IssueSetup(ctx, bobEmail, true)
 	must(t, err)
 	finishSetup(operatorReset, "reset")

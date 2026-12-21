@@ -19,7 +19,7 @@ const (
 	defaultHTTPAddr   = "127.0.0.1:8080"
 	secretKeyEnv      = "PENNYOS_SECRET_KEY"
 	authOriginEnv     = "PENNYOS_AUTH_ORIGIN"
-	defaultAuthOrigin = "http://localhost:8080"
+	defaultAuthOrigin = "http://localhost:3000"
 )
 
 // Config contains the API's startup settings.
@@ -59,8 +59,7 @@ func Load() (Config, error) {
 		origin = defaultAuthOrigin
 	}
 	parsedOrigin, err := url.Parse(origin)
-	if err != nil || parsedOrigin.Hostname() == "" || origin != parsedOrigin.Scheme+"://"+parsedOrigin.Host ||
-		(parsedOrigin.Scheme != "https" && !(parsedOrigin.Scheme == "http" && parsedOrigin.Hostname() == "localhost")) {
+	if err != nil || !validOrigin(parsedOrigin, origin) {
 		return Config{}, errors.New(authOriginEnv + " must be an HTTPS origin or an HTTP localhost origin")
 	}
 	cfg := Config{HTTPAddr: addr, AuthOrigin: origin}
@@ -79,6 +78,13 @@ func Load() (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func validOrigin(parsed *url.URL, origin string) bool {
+	if parsed.Hostname() == "" || origin != parsed.Scheme+"://"+parsed.Host {
+		return false
+	}
+	return parsed.Scheme == "https" || (parsed.Scheme == "http" && parsed.Hostname() == "localhost")
 }
 
 func parseDatabaseURL(value string) (*pgxpool.Config, error) {

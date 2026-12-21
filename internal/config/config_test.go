@@ -25,7 +25,7 @@ var _ = Describe("Load", func() {
 	BeforeEach(func() {
 		test := GinkgoT()
 		test.Chdir(test.TempDir())
-		for _, key := range []string{httpAddrEnv, databaseEnv} {
+		for _, key := range []string{httpAddrEnv, databaseEnv, "PENNYOS_AUTH_ORIGIN", "PENNYOS_SECRET_KEY"} {
 			test.Setenv(key, "")
 			Expect(os.Unsetenv(key)).To(Succeed())
 		}
@@ -36,7 +36,19 @@ var _ = Describe("Load", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cfg.HTTPAddr).To(Equal(defaultAddr))
 		Expect(cfg.Database).To(BeNil())
+		Expect(cfg.AuthOrigin).To(Equal("http://localhost:3000"))
 	})
+
+	DescribeTable("rejects unsafe or malformed sign-in origins", func(origin string) {
+		GinkgoT().Setenv("PENNYOS_AUTH_ORIGIN", origin)
+		_, err := config.Load()
+		Expect(err).To(HaveOccurred())
+	},
+		Entry("HTTP away from localhost", "http://ui.example.test"),
+		Entry("a path", "https://ui.example.test/login"),
+		Entry("a malformed origin", "://"),
+		Entry("user information", "https://user@ui.example.test"),
+	)
 
 	It("loads the address from .env", func() {
 		writeDotenv(httpAddrEnv + "=" + dotenvAddr + "\n")

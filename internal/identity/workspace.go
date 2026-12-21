@@ -8,87 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func provisionWorkspace(ctx context.Context, tx pgx.Tx, user string) error {
-	var workspace string
-	if err := tx.QueryRow(ctx, `SELECT gen_random_uuid()::text`).Scan(&workspace); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `SELECT set_config('pennyos.user_id', $1, true), set_config('pennyos.workspace_id', $2, true)`, user, workspace); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO pennyos.workspaces(id, owner_id) VALUES ($1::uuid, $2::uuid)`, workspace, user); err != nil {
-		return err
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO pennyos.memberships(workspace_id, user_id) VALUES ($1::uuid, $2::uuid)`, workspace, user)
-	return err
-}
-
-func scopedWorkspace(ctx context.Context, tx pgx.Tx, user string) (string, error) {
-	if _, err := tx.Exec(ctx, `SELECT set_config('pennyos.user_id', $1, true)`, user); err != nil {
-		return "", err
-	}
-	var workspace string
-	err := tx.QueryRow(ctx, `SELECT workspace_id::text FROM pennyos.memberships
-		WHERE user_id = $1::uuid AND revoked_at IS NULL`, user).Scan(&workspace)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", errForbidden
-	}
-	if err != nil {
-		return "", err
-	}
-	_, err = tx.Exec(ctx, `SELECT set_config('pennyos.workspace_id', $1, true)`, workspace)
-	return workspace, err
-}
-
-func (s *Service) inWorkspace(ctx context.Context, p principal, fresh bool, run func(pgx.Tx, string) error) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if err := requireSession(ctx, tx, p, fresh); err != nil {
-			return err
-		}
-		workspace, err := scopedWorkspace(ctx, tx, p.userID)
-		if err != nil {
-			return err
-		}
-		return run(tx, workspace)
-	})
-}
-
-type features struct {
-	Personal  bool `json:"personal"`
-	Household bool `json:"household"`
-	Business  bool `json:"business"`
-}
-
-type workspaceContext struct {
-	UserID      string   `json:"userId"`
-	WorkspaceID string   `json:"workspaceId"`
-	Features    features `json:"features"`
-}
-
-func (s *Service) workspace(ctx context.Context, p principal) (workspaceContext, error) {
-	result := workspaceContext{UserID: p.userID, Features: features{Personal: true}}
-	err := s.inWorkspace(ctx, p, false, func(tx pgx.Tx, workspace string) error {
-		result.WorkspaceID = workspace
-		return tx.QueryRow(ctx, `SELECT household, business FROM pennyos.workspaces WHERE id = $1::uuid`, workspace).
-			Scan(&result.Features.Household, &result.Features.Business)
-	})
-	return result, err
-}
-
-func (s *Service) activateFeature(ctx context.Context, p principal, feature string) (features, error) {
-	updated := features{Personal: true}
-	if feature != "household" && feature != "business" {
-		return updated, errNotFound
-	}
-	err := s.inWorkspace(ctx, p, false, func(tx pgx.Tx, workspace string) error {
-		return tx.QueryRow(ctx, `UPDATE pennyos.workspaces
-			SET household = household OR $1 = 'household', business = business OR $1 = 'business'
-			WHERE id = $2::uuid RETURNING household, business`, feature, workspace).
-			Scan(&updated.Household, &updated.Business)
-	})
-	return updated, err
-}
-
 type connection struct {
 	ID      string `json:"id"`
 	Label   string `json:"label"`
@@ -212,7 +131,7 @@ func (s *Service) executeFixtureRead(ctx context.Context, intent ReadIntent) err
 		return errForbidden
 	}
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		workspace, err := scopedWorkspace(ctx, tx, intent.userID)
+		workspace, err := scopedWorkspace(ctx, tx, intent.userID, intent.workspaceID)
 		if err != nil {
 			return err
 		}

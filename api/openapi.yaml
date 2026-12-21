@@ -204,6 +204,14 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"
+  /v1/auth/logout-all:
+    post:
+      operationId: revokeAllSessions
+      summary: End all sessions and invalidate pending account challenges
+      security: [{ session: [] }]
+      responses:
+        "204": { $ref: "#/components/responses/SessionCookie" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/auth/logout:
     post:
       operationId: logout
@@ -491,15 +499,79 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"
-  /v1/workspace/features/{feature}/activate:
+  /v1/workspaces:
+    get:
+      operationId: listWorkspaces
+      summary: List accessible private workspaces in creation order
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Active memberships
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Workspace" }
+        default: { $ref: "#/components/responses/Error" }
     post:
-      operationId: activateFeature
-      summary: Activate one optional feature
+      operationId: createWorkspace
+      summary: Create a named private workspace and owner membership
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80 }
+      responses:
+        "201":
+          description: The workspace was created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workspace" }
+        "409": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+    get:
+      operationId: openWorkspace
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Current workspace settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workspace" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/features/{feature}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+    put:
+      operationId: configureFeature
+      summary: Enable or disable one optional feature without deleting records
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled, previous]
+              properties:
+                enabled: { type: boolean }
+                previous: { type: boolean, description: Last state read by the client }
       security:
         - session: []
       parameters:
         - $ref: "#/components/parameters/Feature"
       responses:
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "200":
           description: Success.
           content:
@@ -514,7 +586,9 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"
-  /v1/connections:
+  /v1/workspaces/{workspaceId}/connections:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
     get:
       operationId: listConnections
       summary: List the workspace's fixture connections
@@ -559,7 +633,9 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"
-  /v1/connections/{id}:
+  /v1/workspaces/{workspaceId}/connections/{id}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
     get:
       operationId: getConnection
       summary: Read a connection in the current workspace
@@ -600,7 +676,9 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"
-  /v1/connections/{id}/rotate:
+  /v1/workspaces/{workspaceId}/connections/{id}/rotate:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
     post:
       operationId: rotateConnection
       summary: Replace the synthetic credential with fresh authentication
@@ -619,7 +697,9 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"
-  /v1/connections/{id}/fixture-read:
+  /v1/workspaces/{workspaceId}/connections/{id}/fixture-read:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
     post:
       operationId: executeFixtureRead
       summary: Run the read-only authorization path with a synthetic credential
@@ -645,6 +725,11 @@ components:
       in: cookie
       name: pennyos_session
   parameters:
+    WorkspaceID:
+      name: workspaceId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     PasskeyID:
       name: "id"
       in: "path"
@@ -678,6 +763,7 @@ components:
       additionalProperties: false
       required: ["token","password","kind"]
       properties:
+        workspaceName: { type: string, maxLength: 80, description: Initial workspace name during enrollment. Defaults to Personal. }
         token:
           type: "string"
           minLength: 1
@@ -828,8 +914,9 @@ components:
     Workspace:
       type: "object"
       additionalProperties: false
-      required: ["userId","workspaceId","features"]
+      required: ["userId","workspaceId","name","features"]
       properties:
+        name: { type: string }
         userId:
           type: "string"
           format: "uuid"

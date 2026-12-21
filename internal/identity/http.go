@@ -38,7 +38,11 @@ func (s *Service) Handler() http.Handler {
 	router.Post("/auth/passkeys/login/finish", s.rate(s.passkeyLoginFinish))
 
 	router.Get("/workspace", s.signed(s.workspaceView))
-	router.Post("/workspace/features/{feature}/activate", s.signed(s.featureActivate))
+	router.Get("/workspaces", s.signed(s.listWorkspaces))
+	router.Post("/workspaces", s.signed(s.createWorkspace))
+	router.Get("/workspaces/{workspaceId}", s.signed(s.workspaceView))
+	router.Put("/workspaces/{workspaceId}/features/{feature}", s.signed(s.configureFeature))
+	router.Post("/auth/logout-all", s.signed(s.logoutAll))
 	router.Post("/auth/logout", s.signed(s.logout))
 	router.Post("/auth/reauth/password", s.rate(s.protected(s.passwordReauth)))
 	router.Post("/auth/reauth/passkey/start", s.rate(s.protected(s.passkeyReauthStart)))
@@ -52,12 +56,12 @@ func (s *Service) Handler() http.Handler {
 	router.Post("/auth/passkeys/enroll/finish", s.rate(s.protected(s.passkeyEnrollFinish)))
 	router.Delete("/auth/passkeys/{id}", s.signed(s.passkeyRemove))
 
-	router.Get("/connections", s.signed(s.connectionList))
-	router.Post("/connections", s.signed(s.connectionCreate))
-	router.Get("/connections/{id}", s.signed(s.connectionRead))
-	router.Post("/connections/{id}/fixture-read", s.signed(s.connectionFixtureRead))
-	router.Post("/connections/{id}/rotate", s.signed(s.connectionRotate))
-	router.Delete("/connections/{id}", s.signed(s.connectionRevoke))
+	router.Get("/workspaces/{workspaceId}/connections", s.signed(s.connectionList))
+	router.Post("/workspaces/{workspaceId}/connections", s.signed(s.connectionCreate))
+	router.Get("/workspaces/{workspaceId}/connections/{id}", s.signed(s.connectionRead))
+	router.Post("/workspaces/{workspaceId}/connections/{id}/fixture-read", s.signed(s.connectionFixtureRead))
+	router.Post("/workspaces/{workspaceId}/connections/{id}/rotate", s.signed(s.connectionRotate))
+	router.Delete("/workspaces/{workspaceId}/connections/{id}", s.signed(s.connectionRevoke))
 	return router
 }
 
@@ -72,6 +76,8 @@ func serveEndpoint(run endpoint) http.HandlerFunc {
 func writeError(w http.ResponseWriter, err error) {
 	status, code := http.StatusServiceUnavailable, "unavailable"
 	switch {
+	case errors.Is(err, errConflict):
+		status, code = http.StatusConflict, "conflict"
 	case errors.Is(err, errInvalid):
 		status, code = http.StatusBadRequest, "invalid_request"
 	case errors.Is(err, errUnauthorized):
@@ -137,6 +143,7 @@ func (s *Service) protected(run signedEndpoint) endpoint {
 		if err != nil {
 			return err
 		}
+		p.workspaceID = chi.URLParam(r, "workspaceId")
 		return run(w, r, p)
 	}
 }
@@ -158,9 +165,10 @@ func (s *Service) session(w http.ResponseWriter, value string) {
 }
 
 type setupInput struct {
-	Token    string `json:"token"`
-	Password string `json:"password"`
-	Kind     string `json:"kind"`
+	WorkspaceName string `json:"workspaceName"`
+	Token         string `json:"token"`
+	Password      string `json:"password"`
+	Kind          string `json:"kind"`
 }
 
 type codeInput struct {
@@ -196,7 +204,7 @@ func (s *Service) setupStart(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	value, err := s.startSetup(r.Context(), input.Token, input.Password, input.Kind)
+	value, err := s.startSetup(r.Context(), input.Token, input.Password, input.Kind, strings.TrimSpace(input.WorkspaceName))
 	if err != nil {
 		return err
 	}
@@ -414,15 +422,6 @@ func (s *Service) passkeyRemove(w http.ResponseWriter, r *http.Request, p princi
 
 func (s *Service) workspaceView(w http.ResponseWriter, r *http.Request, p principal) error {
 	result, err := s.workspace(r.Context(), p)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, result)
-	return nil
-}
-
-func (s *Service) featureActivate(w http.ResponseWriter, r *http.Request, p principal) error {
-	result, err := s.activateFeature(r.Context(), p, chi.URLParam(r, "feature"))
 	if err != nil {
 		return err
 	}

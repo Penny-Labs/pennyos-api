@@ -74,6 +74,12 @@ If a tester still knows their password, they can exchange a saved recovery code 
 
 Credential and protected connection changes require a verified passkey or password with MFA within the past five minutes. Reauthenticate through the corresponding API route when the server returns `fresh_authentication_required`. The API resolves workspace membership on each protected operation. Keep recovery codes, setup and reset tokens, and authenticator enrollment URIs private. The [OpenAPI contract](api/openapi.yaml) describes request and response fields.
 
+## Named workspaces
+
+Use `workspaceName` during enrollment to name the first workspace. The default is Personal. Resetting credentials preserves every workspace and the original order. `GET /v1/workspaces` returns active memberships, oldest first. Create another with `POST /v1/workspaces` and a JSON object containing `name`. Names are unique for an owner, ignoring case. Each workspace starts with Personal alone. A workspace named Business does not turn on business features.
+
+Use the returned `workspaceId` in every workspace-specific path. Opening a workspace, reading a connection and changing a feature all recheck membership. The settings request includes the previous state so a stale tab cannot silently reverse a newer change. Disabling a feature preserves the records. Sign out on every device with `POST /v1/auth/logout-all`.
+
 ## Local PostgreSQL and migrations
 
 The bundled PostgreSQL service uses disposable development credentials and publishes its port on loopback. `make db-start` prints the owner connection URL. To run the database setup and API separately with the default port:
@@ -90,7 +96,7 @@ make run
 
 For a retained database, reuse its saved encryption key. `make start` stores its generated key in `.pennyos-local/secret-key`. Preserve the key with the database backup so existing authenticator secrets and fixture credentials can be read after restore. Set the database URLs and key through the process environment or a protected `.env` file. A migration or role setup command needs its own owner URL. The API process uses only the restricted URL. PostgreSQL roles are shared by databases on the same cluster. Use the existing role password when provisioning another database on that cluster.
 
-Both health endpoints return `text/plain; charset=utf-8`. `/readyz` returns HTTP `200` when the key is configured, the restricted login can connect, and the schema has a clean migration ledger at version 2 or later. It returns `503` otherwise. The database check times out after two seconds.
+Both health endpoints return `text/plain; charset=utf-8`. `/readyz` returns HTTP `200` when the key is configured, the restricted login can connect, and the schema has a clean migration ledger at version 3 or later. It returns `503` otherwise. The database check times out after two seconds.
 
 ### Apply changes and recover
 

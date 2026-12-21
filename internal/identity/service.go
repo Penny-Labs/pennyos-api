@@ -22,6 +22,7 @@ import (
 )
 
 var (
+	errConflict     = errors.New("state changed")
 	errInvalid      = errors.New("invalid request")
 	errUnauthorized = errors.New("authentication required or credentials invalid")
 	errForbidden    = errors.New("workspace access denied")
@@ -174,8 +175,9 @@ func (s *Service) withFlow(ctx context.Context, token, kind string, run func(pgx
 }
 
 type principal struct {
-	userID string
-	hash   []byte
+	workspaceID string
+	userID      string
+	hash        []byte
 }
 
 func (s *Service) authenticate(ctx context.Context, token string) (principal, error) {
