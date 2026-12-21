@@ -56,6 +56,14 @@ func Register(router chi.Router, access *identity.Service) {
 		handle("PUT", "/accounts/{accountId}/sources/{sourceId}", 200, verifySource)
 		handle("POST", "/accounts/{accountId}/valuations", 201, addValuation)
 		handle("POST", "/accounts/{accountId}/positions", 201, addPositions)
+		handle("POST", "/accounts/{accountId}/transactions", 201, addTransaction)
+		handle("GET", "/accounts/{accountId}/transactions", 200, accountTransactions)
+		handle("GET", "/transactions/{entryId}", 200, getTransaction)
+		handle("PUT", "/transactions/{entryId}/classification", 200, correctTransaction)
+		handle("POST", "/accounts/{accountId}/imports", 201, previewImport)
+		handle("GET", "/imports", 200, recentImports)
+		handle("GET", "/imports/{importId}", 200, readImport)
+		handle("POST", "/imports/{importId}/apply", 200, applyImport)
 	})
 }
 

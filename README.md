@@ -76,6 +76,8 @@ Credential and protected connection changes require a verified passkey or passwo
 
 ## Financial records
 
+Use the [CSV import guide](docs/imports.md) to preview, validate and apply a supported statement or recover an interrupted import.
+
 The [financial records guide](docs/financial-records.md) explains account types, exact amounts, sources and dated statements. The [HTTP contract](api/openapi.yaml) lists request and response fields.
 
 ## Named workspaces
@@ -100,7 +102,7 @@ make run
 
 For a retained database, reuse its saved encryption key. `make start` stores its generated key in `.pennyos-local/secret-key`. Preserve the key with the database backup so existing authenticator secrets and fixture credentials can be read after restore. Set the database URLs and key through the process environment or a protected `.env` file. A migration or role setup command needs its own owner URL. The API process uses only the restricted URL. PostgreSQL roles are shared by databases on the same cluster. Use the existing role password when provisioning another database on that cluster.
 
-Both health endpoints return `text/plain; charset=utf-8`. `/readyz` returns HTTP `200` when the key is configured, the restricted login can connect, and the schema has a clean migration ledger at version 4 or later. It returns `503` otherwise. The database check times out after two seconds.
+Both health endpoints return `text/plain; charset=utf-8`. `/readyz` returns HTTP `200` when the key is configured, the restricted login can connect, and the schema has a clean migration ledger at version 5 or later. It returns `503` otherwise. The database check times out after two seconds.
 
 ### Apply changes and recover
 

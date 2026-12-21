@@ -202,7 +202,7 @@ CREATE TABLE pennyos.kind_lifecycle_fixture (id integer PRIMARY KEY, marker text
 INSERT INTO pennyos.kind_lifecycle_fixture VALUES (1, 'retain-me');
 SQL
 baseline_fixture=$(read_fixture)
-[[ "$baseline_fixture" == '1|retain-me'$'\n''4|f' ]]
+[[ "$baseline_fixture" == '1|retain-me'$'\n''5|f' ]]
 
 # Seed the Phase 0 schema and ledger before running the approved upgrade path.
 kubectl exec postgres -- createdb -U pennyos pennyos_phase0
@@ -215,7 +215,7 @@ INSERT INTO pennyos.upgrade_fixture VALUES ('phase-0-retained');
 SQL
 create_database_secret pennyos-upgrade pennyos_phase0
 run_migration pennyos-migrate-upgrade pennyos-upgrade Complete
-test "$(query_postgres pennyos_phase0 -c 'SELECT version, dirty FROM public.pennyos_schema_migrations;')" = '4|f'
+test "$(query_postgres pennyos_phase0 -c 'SELECT version, dirty FROM public.pennyos_schema_migrations;')" = '5|f'
 test "$(query_postgres pennyos_phase0 -c 'SELECT marker FROM pennyos.upgrade_fixture;')" = 'phase-0-retained'
 initial_cpu=$(cpu_request)
 test "$initial_cpu" != 25m

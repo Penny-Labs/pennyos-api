@@ -1,0 +1,5 @@
+external_id,date,description,amount,currency,kind,category,reference,basis
+pay-001,2026-04-01,Sample pay,5200.00,USD,income,Salary,,
+rent-001,2026-04-02,Sample rent,-2300.00,USD,expense,Housing,,
+shop-001,2026-04-03,"Sample groceries, Main Street",-150.50,USD,expense,Groceries,,
+move-001,2026-04-04,Sample transfer,-500.00,USD,transfer,,sample-pair,

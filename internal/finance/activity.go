@@ -1,0 +1,283 @@
+package finance
+
+import (
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+)
+
+type classification struct {
+	Kind      string `json:"kind"`
+	Category  string `json:"category"`
+	Reference string `json:"reference"`
+}
+
+type entryData struct {
+	ExternalID  string `json:"externalId"`
+	Date        string `json:"date"`
+	Description string `json:"description"`
+	Amount      string `json:"amount"`
+	Currency    string `json:"currency"`
+	classification
+	Basis *string `json:"basis"`
+}
+
+type revision struct {
+	Revision   int       `json:"revision"`
+	ImportID   string    `json:"importId,omitempty"`
+	ObservedAt time.Time `json:"observedAt"`
+	Original   entryData `json:"original"`
+}
+
+type transaction struct {
+	ID         string     `json:"id"`
+	AccountID  string     `json:"accountId"`
+	SourceID   string     `json:"sourceId"`
+	Revision   int        `json:"revision"`
+	ImportID   string     `json:"importId,omitempty"`
+	ObservedAt time.Time  `json:"observedAt"`
+	Entry      entryData  `json:"entry"`
+	Corrected  bool       `json:"corrected"`
+	History    []revision `json:"history,omitempty"`
+}
+
+func (c *classification) normalize() string {
+	c.Kind = strings.TrimSpace(c.Kind)
+	c.Category = strings.TrimSpace(c.Category)
+	c.Reference = strings.TrimSpace(c.Reference)
+	switch c.Kind {
+	case "income", "expense", "refund", "transfer", "card_payment", "loan_payment", "sale", "buy",
+		"dividend", "reinvestment", "deposit", "withdrawal", "owner_contribution", "owner_withdrawal",
+		"interest", "distribution", "unclassified":
+	default:
+		return "Choose a supported kind or use unclassified."
+	}
+	if c.Category != "" && !validText(c.Category, 80) {
+		return "Use at most 80 characters for the category."
+	}
+	if c.Reference != "" && !validText(c.Reference, 120) {
+		return "Use at most 120 characters for the matching reference."
+	}
+	return ""
+}
+
+func (entry *entryData) normalize(currency, today string) string {
+	entry.ExternalID = strings.TrimSpace(entry.ExternalID)
+	entry.Description = strings.TrimSpace(entry.Description)
+	entry.Currency = strings.TrimSpace(entry.Currency)
+	entry.Date = strings.TrimSpace(entry.Date)
+	entry.Amount = strings.TrimSpace(entry.Amount)
+	if !validText(entry.ExternalID, 120) {
+		return "Supply a stable external_id of up to 120 characters."
+	}
+	if !validDate(entry.Date) || entry.Date > today {
+		return "Use a valid YYYY-MM-DD date through today."
+	}
+	if !validText(entry.Description, 240) {
+		return "Enter a description of up to 240 characters on one line."
+	}
+	if normalizeCash(&entry.Amount, true) != nil {
+		return "Use a signed decimal amount with up to two decimal places."
+	}
+	if entry.Currency != currency {
+		return "Use the selected account currency (" + currency + ")."
+	}
+	if err := entry.classification.normalize(); err != "" {
+		return err
+	}
+	if entry.Basis != nil {
+		value := strings.TrimSpace(*entry.Basis)
+		if value == "" {
+			entry.Basis = nil
+		} else {
+			entry.Basis = &value
+			if entry.Kind != "sale" || normalizeCash(entry.Basis, false) != nil {
+				return "Enter nonnegative cost basis only for a sale, or leave it blank."
+			}
+		}
+	}
+	return ""
+}
+
+// Every entry revision and its parent pointer advance in one statement.
+// The workspace write lock prevents a preview decision from racing an apply.
+const writeEntry = `WITH changed AS (
+    INSERT INTO pennyos.activity(workspace_id,account_id,source_id,external_id)
+        VALUES($1::uuid,$2::uuid,$3::uuid,$4)
+    ON CONFLICT (workspace_id,account_id,source_id,external_id)
+        DO UPDATE SET revision=activity.revision+1
+    RETURNING id,revision
+)
+INSERT INTO pennyos.activity_revisions(workspace_id,account_id,source_id,entry_id,revision,
+    import_id,effective,amount,data,original)
+SELECT $1::uuid,$2::uuid,$3::uuid,id,revision,NULLIF($5,'')::uuid,
+    $6::text::date,$7::text::numeric,$8::jsonb,$9::jsonb FROM changed`
+
+func (s *scope) persistRows(a *account, src, job string, rows []importRow) error {
+	batch := &pgx.Batch{}
+	for _, row := range rows {
+		if row.Action != "insert" && row.Action != "update" {
+			continue
+		}
+		e := row.Entry
+		batch.Queue(writeEntry, s.workspace, a.ID, src, e.ExternalID, job, e.Date, e.Amount, e, row.Original)
+	}
+	if batch.Len() == 0 {
+		return nil
+	}
+	return s.tx.SendBatch(s.ctx, batch).Close()
+}
+
+func (s *scope) activityFor(accounts []*account, from, through string) ([]transaction, error) {
+	allowed := map[string]string{}
+	ids := []string{}
+	for _, a := range accounts {
+		if a.Capabilities.Activity {
+			ids = append(ids, a.ID)
+			allowed[a.ID] = a.authority("activity")
+		}
+	}
+	entries := []transaction{}
+	if len(ids) == 0 {
+		return entries, nil
+	}
+	rows, err := s.tx.Query(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
+        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction
+        FROM pennyos.activity t
+        JOIN pennyos.activity_revisions r ON r.workspace_id=t.workspace_id
+            AND r.entry_id=t.id AND r.revision=t.revision
+        WHERE t.workspace_id=$1::uuid AND t.account_id::text=ANY($2)
+            AND r.effective BETWEEN $3::text::date AND $4::text::date
+        ORDER BY r.effective DESC,r.observed_at DESC,t.id`, s.workspace, ids, from, through)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e transaction
+		var correction *classification
+		err = rows.Scan(&e.ID, &e.AccountID, &e.SourceID, &e.Revision, &e.ImportID, &e.ObservedAt, &e.Entry, &correction)
+		if err != nil {
+			return nil, err
+		}
+		if allowed[e.AccountID] != e.SourceID {
+			continue
+		}
+		if correction != nil {
+			e.Entry.classification = *correction
+			e.Corrected = true
+		}
+		entries = append(entries, e)
+	}
+	return entries, rows.Err()
+}
+
+func accountTransactions(s *scope, r *http.Request) (any, error) {
+	a, err := s.account(chi.URLParam(r, "accountId"))
+	if err != nil {
+		return nil, err
+	}
+	return s.activityFor([]*account{a}, "0001-01-01", s.today)
+}
+
+func addTransaction(s *scope, r *http.Request) (any, error) {
+	a, err := s.account(chi.URLParam(r, "accountId"))
+	if err != nil {
+		return nil, err
+	}
+	input, err := read[entryData](r)
+	if err != nil {
+		return nil, err
+	}
+	src := a.authority("activity")
+	if src == "" {
+		return nil, invalid("activity_unsupported")
+	}
+	row := importRow{Original: input, Entry: input}
+	if msg := row.Entry.normalize(a.Currency, s.today); msg != "" {
+		return nil, invalid("invalid_transaction")
+	}
+	rows := []importRow{row}
+	if err = s.plan(a.ID, src, rows); err != nil {
+		return nil, err
+	}
+	if rows[0].Action == "update" {
+		return nil, conflict
+	}
+	if err = s.persistRows(a, src, "", rows); err != nil {
+		return nil, err
+	}
+	var id string
+	err = s.tx.QueryRow(s.ctx, `SELECT id::text FROM pennyos.activity WHERE workspace_id=$1::uuid
+        AND account_id=$2::uuid AND source_id=$3::uuid AND external_id=$4`, s.workspace, a.ID, src, row.Entry.ExternalID).Scan(&id)
+	return map[string]string{"id": id}, err
+}
+
+func (s *scope) transaction(id string) (transaction, error) {
+	var e transaction
+	var correction *classification
+	err := s.tx.QueryRow(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
+        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction
+        FROM pennyos.activity t JOIN pennyos.activity_revisions r
+        ON r.workspace_id=t.workspace_id AND r.entry_id=t.id AND r.revision=t.revision
+        WHERE t.workspace_id=$1::uuid AND t.id::text=$2`, s.workspace, id).
+		Scan(&e.ID, &e.AccountID, &e.SourceID, &e.Revision, &e.ImportID, &e.ObservedAt, &e.Entry, &correction)
+	if err != nil {
+		return e, err
+	}
+	a, err := s.account(e.AccountID)
+	if err != nil {
+		return e, err
+	}
+	if a.authority("activity") != e.SourceID {
+		return e, missing
+	}
+	if correction != nil {
+		e.Corrected = true
+		e.Entry.classification = *correction
+	}
+	rows, err := s.tx.Query(s.ctx, `SELECT revision,COALESCE(import_id::text,''),observed_at,original
+        FROM pennyos.activity_revisions WHERE workspace_id=$1::uuid AND entry_id=$2::uuid ORDER BY revision DESC`, s.workspace, e.ID)
+	if err != nil {
+		return e, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var previous revision
+		if err = rows.Scan(&previous.Revision, &previous.ImportID, &previous.ObservedAt, &previous.Original); err != nil {
+			return e, err
+		}
+		e.History = append(e.History, previous)
+	}
+	return e, rows.Err()
+}
+
+func getTransaction(s *scope, r *http.Request) (any, error) {
+	return s.transaction(chi.URLParam(r, "entryId"))
+}
+
+func correctTransaction(s *scope, r *http.Request) (any, error) {
+	e, err := s.transaction(chi.URLParam(r, "entryId"))
+	if err != nil {
+		return nil, err
+	}
+	input, err := read[struct {
+		Reset      bool            `json:"reset"`
+		Correction *classification `json:"correction"`
+	}](r)
+	if err != nil || input.Reset == (input.Correction != nil) {
+		return nil, invalid("invalid_classification")
+	}
+	if input.Correction != nil && input.Correction.normalize() != "" {
+		return nil, invalid("invalid_classification")
+	}
+	_, err = s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET correction=$1 WHERE workspace_id=$2::uuid AND id=$3::uuid`,
+		input.Correction, s.workspace, e.ID)
+	if err != nil {
+		return nil, err
+	}
+	return s.transaction(e.ID)
+}

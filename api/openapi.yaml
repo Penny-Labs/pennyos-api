@@ -872,6 +872,150 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccountDetail" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/transactions:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+    get:
+      operationId: accountTransactions
+      summary: List current activity from the selected source
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Transaction" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: addTransaction
+      summary: Add a manual transaction using a stable external ID
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Entry" }
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordID" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/transactions/{entryId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/EntryID"
+    get:
+      operationId: transactionDetail
+      summary: Read a transaction and the source values for all revisions
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transaction" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/transactions/{entryId}/classification:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/EntryID"
+    put:
+      operationId: correctTransaction
+      summary: Save or explicitly reset a classification override
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClassificationInput" }
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transaction" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/imports:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: previewImport
+      summary: Validate a UTF-8 transaction CSV and store a durable preview
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImportInput" }
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportJob" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/imports:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: recentImports
+      summary: List the last 50 jobs in the selected views without row contents
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ImportJob" } }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/imports/{importId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/ImportID"
+    get:
+      operationId: readImport
+      summary: Read a saved preview or applied job with row outcomes
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportJob" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/imports/{importId}/apply:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/ImportID"
+    post:
+      operationId: applyImport
+      summary: Apply a valid preview atomically or return its saved result
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportJob" }
+        default: { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     session:
@@ -879,6 +1023,16 @@ components:
       in: cookie
       name: pennyos_session
   parameters:
+    EntryID:
+      name: entryId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ImportID:
+      name: importId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     Mode:
       name: mode
       in: query
@@ -924,6 +1078,111 @@ components:
         type: "string"
         format: "uuid"
   schemas:
+    Classification:
+      type: object
+      required: [kind, category, reference]
+      properties:
+        kind:
+          type: string
+          enum: [income, expense, refund, transfer, card_payment, loan_payment, sale, buy, dividend, reinvestment, deposit, withdrawal, owner_contribution, owner_withdrawal, interest, distribution, unclassified]
+        category: { type: string, maxLength: 80 }
+        reference: { type: string, maxLength: 120 }
+    ClassificationInput:
+      oneOf:
+        - type: object
+          required: [reset]
+          properties:
+            reset: { type: boolean, const: true }
+        - type: object
+          required: [correction]
+          properties:
+            correction: { $ref: "#/components/schemas/Classification" }
+    RawEntry:
+      type: object
+      description: Original field strings. An invalid preview can contain missing or malformed input.
+      properties:
+        externalId: { type: string }
+        date: { type: string }
+        description: { type: string }
+        amount: { type: string }
+        currency: { type: string }
+        kind: { type: string }
+        category: { type: string }
+        reference: { type: string }
+        basis: { type: [string, "null"] }
+    Entry:
+      allOf:
+        - $ref: "#/components/schemas/Classification"
+        - type: object
+          required: [externalId, date, description, amount, currency]
+          properties:
+            externalId: { type: string, minLength: 1, maxLength: 120 }
+            date: { type: string, format: date }
+            description: { type: string, minLength: 1, maxLength: 240 }
+            amount: { type: string, pattern: '^-?[0-9]{1,16}(\.[0-9]{1,2})?$' }
+            currency: { type: string }
+            basis: { $ref: "#/components/schemas/Cash" }
+    Revision:
+      type: object
+      required: [revision, observedAt, original]
+      properties:
+        revision: { type: integer }
+        observedAt: { type: string, format: date-time }
+        importId: { type: string, format: uuid }
+        original: { $ref: "#/components/schemas/RawEntry" }
+    Transaction:
+      type: object
+      required: [id, accountId, sourceId, revision, entry, observedAt, corrected]
+      properties:
+        id: { type: string, format: uuid }
+        accountId: { type: string, format: uuid }
+        sourceId: { type: string, format: uuid }
+        revision: { type: integer }
+        importId: { type: string, format: uuid }
+        observedAt: { type: string, format: date-time }
+        entry: { $ref: "#/components/schemas/Entry" }
+        corrected: { type: boolean }
+        history: { type: array, items: { $ref: "#/components/schemas/Revision" } }
+    ImportInput:
+      type: object
+      required: [sourceId, csv]
+      properties:
+        sourceId: { type: string, format: uuid }
+        csv: { type: string, maxLength: 524288, description: Up to 512 KiB and 500 rows. See the import guide. }
+    ImportJob:
+      type: object
+      required: [id, accountId, sourceId, createdAt, appliedAt, status, counts]
+      properties:
+        id: { type: string, format: uuid }
+        accountId: { type: string, format: uuid }
+        sourceId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        appliedAt: { type: [string, "null"], format: date-time }
+        status: { type: string, enum: [preview, invalid, applied, stale] }
+        counts:
+          type: object
+          required: [total, insert, update, duplicates, failed, preserved, processed]
+          properties:
+            total: { type: integer }
+            insert: { type: integer }
+            update: { type: integer }
+            duplicates: { type: integer }
+            failed: { type: integer }
+            preserved: { type: integer }
+            processed: { type: integer }
+        rows:
+          type: array
+          items:
+            type: object
+            required: [line, action, original, entry, preserved, previousRevision]
+            properties:
+              line: { type: integer }
+              action: { type: string, enum: [insert, update, duplicate, error] }
+              original: { $ref: "#/components/schemas/RawEntry" }
+              entry: { $ref: "#/components/schemas/RawEntry" }
+              error: { type: string }
+              preserved: { type: boolean }
+              previousRevision: { type: integer }
     RecordID:
       type: object
       required: [id]
