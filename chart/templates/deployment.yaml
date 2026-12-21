@@ -37,7 +37,7 @@ spec:
               containerPort: 8080
           env:
             - name: PENNYOS_AUTH_ORIGIN
-              value: {{ $auth.origin | default "http://localhost:8080" | quote }}
+              value: {{ $auth.origin | default "http://localhost:3000" | quote }}
           {{- if $databaseSecret.name }}
             - name: PENNYOS_DATABASE_URL
               valueFrom:
