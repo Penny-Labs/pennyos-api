@@ -14,11 +14,7 @@ run: ## Run the API with the current configuration
 	$(API_COMMAND) serve
 
 start: ## Start local PostgreSQL, apply migrations, and run the API
-	@set -e; \
-	PENNYOS_DATABASE_URL=$$($(DB_START_COMMAND)); \
-	export PENNYOS_DATABASE_URL; \
-	$(API_COMMAND) migrate up; \
-	exec $(API_COMMAND) serve
+	./scripts/start-api.sh
 
 db-start: ## Start local PostgreSQL and print its connection URL
 	@$(DB_START_COMMAND)

@@ -17,11 +17,24 @@ type Server struct {
 }
 
 // New configures a server to listen on addr when Run is called.
-func New(addr string, logger logr.Logger, checkReady func(context.Context) error) *Server {
+func New(addr string, logger logr.Logger, checkReady func(context.Context) error, api http.Handler) *Server {
+	router := newRouter(checkReady)
+	router.Mount("/v1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if api == nil || checkReady == nil || checkReady(ctx) != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("{\"code\":\"unavailable\"}\n"))
+			return
+		}
+		api.ServeHTTP(w, r)
+	}))
 	return &Server{
 		httpServer: &http.Server{
 			Addr:              addr,
-			Handler:           newRouter(checkReady),
+			Handler:           router,
 			ReadHeaderTimeout: 5 * time.Second,
 		},
 		logger: logger.WithName("http").WithValues("addr", addr),

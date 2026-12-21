@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,15 +14,20 @@ import (
 )
 
 const (
-	httpAddrEnv     = "PENNYOS_HTTP_ADDR"
-	databaseURLEnv  = "PENNYOS_DATABASE_URL"
-	defaultHTTPAddr = "127.0.0.1:8080"
+	httpAddrEnv       = "PENNYOS_HTTP_ADDR"
+	databaseURLEnv    = "PENNYOS_DATABASE_URL"
+	defaultHTTPAddr   = "127.0.0.1:8080"
+	secretKeyEnv      = "PENNYOS_SECRET_KEY"
+	authOriginEnv     = "PENNYOS_AUTH_ORIGIN"
+	defaultAuthOrigin = "http://localhost:8080"
 )
 
 // Config contains the API's startup settings.
 type Config struct {
-	HTTPAddr string
-	Database *pgxpool.Config
+	HTTPAddr   string
+	Database   *pgxpool.Config
+	SecretKey  []byte
+	AuthOrigin string
 }
 
 // Load reads the process environment and an optional .env in the working directory.
@@ -30,11 +36,10 @@ func Load() (Config, error) {
 	settings.SetConfigFile(".env")
 	settings.SetConfigType("env")
 	settings.AllowEmptyEnv(true)
-	if err := settings.BindEnv(httpAddrEnv); err != nil {
-		return Config{}, fmt.Errorf("bind %s: %w", httpAddrEnv, err)
-	}
-	if err := settings.BindEnv(databaseURLEnv); err != nil {
-		return Config{}, fmt.Errorf("bind %s: %w", databaseURLEnv, err)
+	for _, key := range []string{httpAddrEnv, databaseURLEnv, secretKeyEnv, authOriginEnv} {
+		if err := settings.BindEnv(key); err != nil {
+			return Config{}, fmt.Errorf("bind %s: %w", key, err)
+		}
 	}
 	if err := settings.ReadInConfig(); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		// Parser errors can contain the original line, including secrets.
@@ -49,7 +54,23 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("%s must be a host:port address", httpAddrEnv)
 	}
 
-	cfg := Config{HTTPAddr: addr}
+	origin := settings.GetString(authOriginEnv)
+	if origin == "" {
+		origin = defaultAuthOrigin
+	}
+	parsedOrigin, err := url.Parse(origin)
+	if err != nil || parsedOrigin.Hostname() == "" || origin != parsedOrigin.Scheme+"://"+parsedOrigin.Host ||
+		(parsedOrigin.Scheme != "https" && !(parsedOrigin.Scheme == "http" && parsedOrigin.Hostname() == "localhost")) {
+		return Config{}, errors.New(authOriginEnv + " must be an HTTPS origin or an HTTP localhost origin")
+	}
+	cfg := Config{HTTPAddr: addr, AuthOrigin: origin}
+	if value := settings.GetString(secretKeyEnv); value != "" {
+		key, err := hex.DecodeString(value)
+		if err != nil || len(key) != 32 {
+			return Config{}, errors.New(secretKeyEnv + " must be a 32-byte hexadecimal key")
+		}
+		cfg.SecretKey = key
+	}
 	if databaseURL := settings.GetString(databaseURLEnv); databaseURL != "" {
 		var err error
 		cfg.Database, err = parseDatabaseURL(databaseURL)

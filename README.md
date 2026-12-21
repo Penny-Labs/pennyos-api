@@ -4,19 +4,19 @@
 
 PostgreSQL stores API data and tracks embedded SQL migrations. Run migrations explicitly before serving requests that depend on the schema. The API validates startup configuration and reports migration failures without including the database URL in the diagnostic.
 
-The current [HTTP contract](api/openapi.yaml) covers liveness and readiness. [Phase 1](https://github.com/Penny-Labs/pennyos-api/issues/3) defines identity and private-workspace isolation. Background job infrastructure can be chosen when the API has a durable workload. Personal is the default context, with independent opt-in for Household and Business.
+The [HTTP contract](api/openapi.yaml) covers local sign-in, private workspaces, optional feature settings, and read-only fixture connections. Personal is available by default. A workspace owner can activate Household and Business independently. [Phase 1 scope](https://github.com/Penny-Labs/pennyos-api/issues/3)
 
 ## Run locally
 
 Install Go 1.26.1 or newer and Make. Use `curl` for the liveness check. The first build and test run need access to download Go modules.
 
-For the full local setup, install Docker with Compose and run `make start` from the repository root.
+For the full local setup, install Docker with Compose and OpenSSL, then run `make start` from the repository root.
 
 ```sh
 make start
 ```
 
-This waits for PostgreSQL, applies migrations, and runs the API in the foreground. Both commands use the database published by Compose, including when you set `PENNYOS_POSTGRES_PORT` to change its host port. Verify the API is ready from a second terminal.
+This waits for PostgreSQL, provisions the restricted login, applies migrations with the database owner, and runs the API with the restricted login. The commands use the database published by Compose, including when you set `PENNYOS_POSTGRES_PORT` to change its host port. Verify the API is ready from a second terminal.
 
 ```sh
 curl --fail --include http://127.0.0.1:8080/readyz
@@ -56,26 +56,41 @@ Press Ctrl+C to stop the local server. The API process handles SIGINT and SIGTER
 
 Startup, shutdown, configuration errors, and server failures are logged as JSON to standard error.
 
-## Local PostgreSQL and migrations
+## Local sign-in
 
-The bundled PostgreSQL 18.7 service uses disposable development credentials and publishes its port on loopback. Run `make db-start` to start PostgreSQL and print its connection URL. To run each step separately with the default port, use these commands from the repository root.
+The operator creates accounts from the API host. With the default Make setup, use the restricted Compose login and the key created by `make start`.
 
 ```sh
-make db-start
-export PENNYOS_DATABASE_URL='postgres://pennyos:pennyos_local@127.0.0.1:55432/pennyos?sslmode=disable'
-make migrate-up
+export PENNYOS_DATABASE_URL='postgres://pennyos_runtime:pennyos_runtime_local@127.0.0.1:55432/pennyos?sslmode=disable'
+export PENNYOS_SECRET_KEY="$(cat .pennyos-local/secret-key)"
+go run ./cmd/api accounts create tester@example.test
+```
+
+Give the one-time setup token privately to the tester. The client sends it to `POST /v1/auth/setup/start` with kind `enroll` and the user's new password. Display the returned authenticator URI so the user can add it to their authenticator app. Submit its six-digit code and the setup token to `POST /v1/auth/setup/finish`. The response contains recovery codes. Save them somewhere private before signing in.
+
+The password sign-in flow returns a challenge after checking the password. The MFA step checks the current authenticator code and issues an HTTP-only session cookie. A code already used for setup or sign-in is consumed for that time step. An enrolled, user-verified passkey can also sign in by itself. Use a consistent browser hostname and set `PENNYOS_AUTH_ORIGIN` to the origin where the user interacts with the API, including any nondefault port. HTTP is supported for `localhost`. Use HTTPS for other origins. The browser client can serve requests through a same-origin proxy.
+
+If a tester still knows their password, they can exchange a saved recovery code for a reset token. If they lose all sign-in methods, verify their identity and run `go run ./cmd/api accounts reset tester@example.test`. Both paths complete setup with kind `reset`. A completed reset revokes previous sessions and passkeys and replaces the set of recovery codes. The same private workspace is available after the next sign-in.
+
+Credential and protected connection changes require a verified passkey or password with MFA within the past five minutes. Reauthenticate through the corresponding API route when the server returns `fresh_authentication_required`. The API resolves workspace membership on each protected operation. Keep recovery codes, setup and reset tokens, and authenticator enrollment URIs private. The [OpenAPI contract](api/openapi.yaml) describes request and response fields.
+
+## Local PostgreSQL and migrations
+
+The bundled PostgreSQL service uses disposable development credentials and publishes its port on loopback. `make db-start` prints the owner connection URL. To run the database setup and API separately with the default port:
+
+```sh
+pennyos_migrator_url="$(make db-start)"
+printf '%s\n' pennyos_runtime_local |
+  PENNYOS_DATABASE_URL="$pennyos_migrator_url" go run ./cmd/api migrate provision-runtime
+PENNYOS_DATABASE_URL="$pennyos_migrator_url" make migrate-up
+export PENNYOS_DATABASE_URL='postgres://pennyos_runtime:pennyos_runtime_local@127.0.0.1:55432/pennyos?sslmode=disable'
+export PENNYOS_SECRET_KEY="$(openssl rand -hex 32)"
 make run
 ```
 
-To save the connection locally, uncomment the URL in your `.env`, using `.env.example` as a template. The process environment takes precedence. Set an empty value to run without a database. If you set `PENNYOS_POSTGRES_PORT` to change the Compose host port, use the same port in the URL.
+For a retained database, reuse its saved encryption key. `make start` stores its generated key in `.pennyos-local/secret-key`. Preserve the key with the database backup so existing authenticator secrets and fixture credentials can be read after restore. Set the database URLs and key through the process environment or a protected `.env` file. A migration or role setup command needs its own owner URL. The API process uses only the restricted URL. PostgreSQL roles are shared by databases on the same cluster. Use the existing role password when provisioning another database on that cluster.
 
-Check readiness from a second terminal.
-
-```sh
-curl --include http://127.0.0.1:8080/readyz
-```
-
-Both health endpoints return `text/plain; charset=utf-8`. `/readyz` returns HTTP `200` with `OK` when PostgreSQL is reachable and the `pennyos` schema has a clean migration ledger at version 1 or later. It returns HTTP `503` with `NOT READY` while the check fails. The database check times out after two seconds.
+Both health endpoints return `text/plain; charset=utf-8`. `/readyz` returns HTTP `200` when the key is configured, the restricted login can connect, and the schema has a clean migration ledger at version 2 or later. It returns `503` otherwise. The database check times out after two seconds.
 
 ### Apply changes and recover
 
@@ -85,20 +100,25 @@ The migration connection waits up to 10 seconds for a PostgreSQL lock and allows
 
 For a database with data you want to keep, take and verify a backup before applying schema changes. If a migration fails, keep the original database and its ledger intact for diagnosis. Restore the last known-good backup to a separate database, verify its schema and data, and apply the corrected migration there before switching the API to that database. Changing the ledger alone cannot repair a partially applied schema.
 
-To **delete all data** in a disposable Compose database, check the project and volume names first, then run `docker compose down --volumes`. Start the service and rerun `make migrate-up` to initialize the new volume.
+To **delete all data** in a disposable Compose database, check the project and volume names first, then run `docker compose down --volumes`. Run `make start` to initialize the new volume and set up the runtime login.
 
 ## Run the container image
 
-Build the API image and start the bundled PostgreSQL service on a dedicated Compose network.
+Build the API image and start the bundled PostgreSQL service on a dedicated Compose network. This example uses disposable database credentials. Save and reuse the key if you keep this database.
 
 ```sh
 make docker-build
 docker compose -p pennyos-container up -d --wait postgres
-pennyos_container_dsn='postgres://pennyos:pennyos_local@postgres:5432/pennyos?sslmode=disable'
+pennyos_migrator_url='postgres://pennyos:pennyos_local@postgres:5432/pennyos?sslmode=disable'
+pennyos_runtime_url='postgres://pennyos_runtime:pennyos_runtime_local@postgres:5432/pennyos?sslmode=disable'
+printf '%s\n' pennyos_runtime_local |
+  docker run --rm -i --network pennyos-container_default \
+    -e "PENNYOS_DATABASE_URL=$pennyos_migrator_url" pennyos-api:local migrate provision-runtime
 docker run --rm --network pennyos-container_default \
-  -e "PENNYOS_DATABASE_URL=$pennyos_container_dsn" pennyos-api:local migrate up
+  -e "PENNYOS_DATABASE_URL=$pennyos_migrator_url" pennyos-api:local migrate up
+export PENNYOS_SECRET_KEY="$(openssl rand -hex 32)"
 docker run --rm --network pennyos-container_default -p 127.0.0.1:8080:8080 \
-  -e "PENNYOS_DATABASE_URL=$pennyos_container_dsn" pennyos-api:local serve
+  -e "PENNYOS_DATABASE_URL=$pennyos_runtime_url" -e PENNYOS_SECRET_KEY pennyos-api:local serve
 ```
 
 The build defaults to `pennyos-api:local`. Set `IMG` to select a different tag, for example `make docker-build IMG=pennyos-api:dev`.
@@ -119,7 +139,7 @@ GitHub Actions runs module tidiness, lint, and tests as separate jobs on pull re
 
 Other dependent jobs can download the artifact named by `needs.build.outputs.image_artifact` and use `docker load --input pennyos-api-image.tar` to restore the tag in `needs.build.outputs.image`.
 
-The test job checks readiness against a fresh PostgreSQL database. To reproduce that check locally, set `PENNYOS_TEST_DATABASE_URL` to a fresh, disposable PostgreSQL database and run `make integration-check`. It starts the API on `127.0.0.1:18080`, verifies that `/readyz` returns HTTP `503`, applies migrations, then checks for HTTP `200`.
+The test job checks readiness and two-user workspace isolation in PostgreSQL. Set `PENNYOS_TEST_DATABASE_URL` to the owner login for a fresh disposable database. Set `PENNYOS_TEST_RUNTIME_DATABASE_URL` to that database's `pennyos_runtime` URL and `PENNYOS_TEST_RUNTIME_PASSWORD` to the password in the runtime URL. Run `make integration-check` to check readiness before and after migration and exercise the authorization suite.
 
 Run `make help` to list the Make targets and what they do.
 

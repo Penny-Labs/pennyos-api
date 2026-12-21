@@ -22,7 +22,7 @@ var _ = Describe("HTTP router", func() {
 	var handler http.Handler
 
 	BeforeEach(func() {
-		handler = New("127.0.0.1:0", logr.Discard(), nil).httpServer.Handler
+		handler = New("127.0.0.1:0", logr.Discard(), nil, nil).httpServer.Handler
 	})
 
 	It("serves liveness as plain text", Label("contract"), func() {
@@ -33,6 +33,16 @@ var _ = Describe("HTTP router", func() {
 		Expect(response.Code).To(Equal(http.StatusOK))
 		Expect(response.Header().Get("Content-Type")).To(Equal("text/plain; charset=utf-8"))
 		Expect(response.Body.String()).To(Equal("OK"))
+		expectOpenAPIResponse(request, response)
+	})
+
+	It("reports workspace unavailability without identity configuration", Label("contract"), func() {
+		request := httptest.NewRequest(http.MethodGet, "/v1/workspace", nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+
+		Expect(response.Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(response.Body.String()).To(Equal("{\"code\":\"unavailable\"}\n"))
 		expectOpenAPIResponse(request, response)
 	})
 
@@ -51,7 +61,7 @@ var _ = Describe("HTTP router", func() {
 	DescribeTable("reports readiness as plain text",
 		Label("contract"),
 		func(check func(context.Context) error, status int, body string) {
-			handler := New("127.0.0.1:0", logr.Discard(), check).httpServer.Handler
+			handler := New("127.0.0.1:0", logr.Discard(), check, nil).httpServer.Handler
 			request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, request)
@@ -78,7 +88,7 @@ var _ = Describe("HTTP router", func() {
 			Fail("liveness invoked the database check")
 			return nil
 		}
-		handler := New("127.0.0.1:0", logr.Discard(), check).httpServer.Handler
+		handler := New("127.0.0.1:0", logr.Discard(), check, nil).httpServer.Handler
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 		Expect(response.Code).To(Equal(http.StatusOK))

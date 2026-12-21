@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: PennyOS API
-  version: 0.1.0
-  description: HTTP health probes for the PennyOS API.
+  version: 0.2.0
+  description: Local identity, private workspaces, and read-only fixture connections.
 paths:
   /healthz:
     get:
@@ -18,7 +18,7 @@ paths:
       summary: Check database readiness
       description: >-
         Verify that PostgreSQL is reachable, the pennyos schema exists, and
-        the migration ledger records a clean version of at least 1. The
+        the migration ledger records a clean version of at least 2. The
         database check has a two-second deadline.
       responses:
         "200":
@@ -31,8 +31,851 @@ paths:
                 type: string
                 enum: ["NOT READY"]
               example: "NOT READY"
+  /v1/auth/setup/start:
+    post:
+      operationId: startSetup
+      summary: Start local enrollment or recovery
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupInput"
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Setup"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/setup/finish:
+    post:
+      operationId: finishSetup
+      summary: Confirm authenticator setup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodeInput"
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/password/start:
+    post:
+      operationId: startPasswordSignIn
+      summary: Verify email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordInput"
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Token"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/password/finish:
+    post:
+      operationId: finishPasswordSignIn
+      summary: Verify MFA and set the session cookie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodeInput"
+      responses:
+        "204":
+          $ref: "#/components/responses/SessionCookie"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/recovery:
+    post:
+      operationId: startRecovery
+      summary: Use a saved recovery code and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecoveryInput"
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Token"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/passkeys/login/start:
+    post:
+      operationId: startPasskeySignIn
+      summary: Create a discoverable passkey challenge
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyOptions"
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/passkeys/login/finish:
+    post:
+      operationId: finishPasskeySignIn
+      summary: Verify a passkey and set the session cookie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyInput"
+      responses:
+        "204":
+          $ref: "#/components/responses/SessionCookie"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/logout:
+    post:
+      operationId: logout
+      summary: Revoke the current session
+      security:
+        - session: []
+      responses:
+        "204":
+          $ref: "#/components/responses/SessionCookie"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/reauth/password:
+    post:
+      operationId: renewPasswordVerification
+      summary: Verify the password and MFA again
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthInput"
+      responses:
+        "204":
+          $ref: "#/components/responses/SessionCookie"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/reauth/passkey/start:
+    post:
+      operationId: startPasskeyVerification
+      summary: Create a challenge for the signed-in user
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyOptions"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/reauth/passkey/finish:
+    post:
+      operationId: finishPasskeyVerification
+      summary: Verify a passkey again
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyInput"
+      responses:
+        "204":
+          $ref: "#/components/responses/SessionCookie"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/password/change:
+    post:
+      operationId: changePassword
+      summary: Change the password with fresh authentication
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewPassword"
+      responses:
+        "204":
+          $ref: "#/components/responses/SessionCookie"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/mfa/start:
+    post:
+      operationId: startMFAChange
+      summary: Start replacing the authenticator with fresh authentication
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Setup"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/mfa/finish:
+    post:
+      operationId: finishMFAChange
+      summary: Confirm the replacement authenticator
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodeInput"
+      responses:
+        "204":
+          $ref: "#/components/responses/SessionCookie"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/recovery/codes:
+    post:
+      operationId: rotateRecoveryCodes
+      summary: Replace saved recovery codes with fresh authentication
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/passkeys:
+    get:
+      operationId: listPasskeys
+      summary: List the signed-in user's passkey identifiers
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyIDs"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/passkeys/enroll/start:
+    post:
+      operationId: startPasskeyEnrollment
+      summary: Start enrolling a passkey with fresh authentication
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyOptions"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/passkeys/enroll/finish:
+    post:
+      operationId: finishPasskeyEnrollment
+      summary: Verify and register a passkey
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyInput"
+      responses:
+        "204":
+          description: The operation succeeded.
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/auth/passkeys/{id}:
+    delete:
+      operationId: deletePasskey
+      summary: Remove a passkey with fresh authentication
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/PasskeyID"
+      responses:
+        "204":
+          description: The operation succeeded.
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/workspace:
+    get:
+      operationId: getWorkspace
+      summary: Read the signed-in user's authorized workspace
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Workspace"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/workspace/features/{feature}/activate:
+    post:
+      operationId: activateFeature
+      summary: Activate one optional feature
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Feature"
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Features"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/connections:
+    get:
+      operationId: listConnections
+      summary: List the workspace's fixture connections
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Connections"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createConnection
+      summary: Create a synthetic read-only connection with fresh authentication
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewConnection"
+      responses:
+        "201":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Connection"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/connections/{id}:
+    get:
+      operationId: getConnection
+      summary: Read a connection in the current workspace
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/ConnectionID"
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Connection"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: revokeConnection
+      summary: Revoke a fixture connection and its credential with fresh authentication
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/ConnectionID"
+      responses:
+        "204":
+          description: The operation succeeded.
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/connections/{id}/rotate:
+    post:
+      operationId: rotateConnection
+      summary: Replace the synthetic credential with fresh authentication
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/ConnectionID"
+      responses:
+        "204":
+          description: The operation succeeded.
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /v1/connections/{id}/fixture-read:
+    post:
+      operationId: executeFixtureRead
+      summary: Run the read-only authorization path with a synthetic credential
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/ConnectionID"
+      responses:
+        "204":
+          description: The fixture read succeeded.
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
 components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: pennyos_session
+  parameters:
+    PasskeyID:
+      name: "id"
+      in: "path"
+      required: true
+      schema:
+        type: "string"
+    Feature:
+      name: "feature"
+      in: "path"
+      required: true
+      schema:
+        type: "string"
+        enum: ["household","business"]
+    ConnectionID:
+      name: "id"
+      in: "path"
+      required: true
+      schema:
+        type: "string"
+        format: "uuid"
+  schemas:
+    Error:
+      type: "object"
+      additionalProperties: false
+      required: ["code"]
+      properties:
+        code:
+          type: "string"
+    SetupInput:
+      type: "object"
+      additionalProperties: false
+      required: ["token","password","kind"]
+      properties:
+        token:
+          type: "string"
+          minLength: 1
+          writeOnly: true
+        password:
+          type: "string"
+          minLength: 15
+          maxLength: 512
+          writeOnly: true
+          format: "password"
+        kind:
+          type: "string"
+          enum: ["enroll","reset"]
+    Setup:
+      type: "object"
+      additionalProperties: false
+      required: ["setupToken","totpUri"]
+      properties:
+        setupToken:
+          type: "string"
+        totpUri:
+          type: "string"
+    CodeInput:
+      type: "object"
+      additionalProperties: false
+      required: ["token","code"]
+      properties:
+        token:
+          type: "string"
+          minLength: 1
+          writeOnly: true
+        code:
+          type: "string"
+          pattern: "^[0-9]{6}$"
+          writeOnly: true
+    PasswordInput:
+      type: "object"
+      additionalProperties: false
+      required: ["email","password"]
+      properties:
+        email:
+          type: "string"
+          format: "email"
+        password:
+          type: "string"
+          minLength: 1
+          maxLength: 512
+          writeOnly: true
+          format: "password"
+    ReauthInput:
+      type: "object"
+      additionalProperties: false
+      required: ["password","code"]
+      properties:
+        password:
+          type: "string"
+          minLength: 1
+          maxLength: 512
+          writeOnly: true
+          format: "password"
+        code:
+          type: "string"
+          pattern: "^[0-9]{6}$"
+          writeOnly: true
+    RecoveryInput:
+      type: "object"
+      additionalProperties: false
+      required: ["email","password","code"]
+      properties:
+        email:
+          type: "string"
+          format: "email"
+        password:
+          type: "string"
+          minLength: 1
+          maxLength: 512
+          writeOnly: true
+          format: "password"
+        code:
+          type: "string"
+          minLength: 1
+          writeOnly: true
+    NewPassword:
+      type: "object"
+      additionalProperties: false
+      required: ["password"]
+      properties:
+        password:
+          type: "string"
+          minLength: 15
+          maxLength: 512
+          writeOnly: true
+          format: "password"
+    Token:
+      type: "object"
+      additionalProperties: false
+      required: ["token"]
+      properties:
+        token:
+          type: "string"
+    RecoveryCodes:
+      type: "object"
+      additionalProperties: false
+      required: ["recoveryCodes"]
+      properties:
+        recoveryCodes:
+          type: "array"
+          items:
+            type: "string"
+    PasskeyInput:
+      type: "object"
+      additionalProperties: false
+      required: ["token","credential"]
+      properties:
+        token:
+          type: "string"
+          minLength: 1
+          writeOnly: true
+        credential:
+          type: "object"
+          description: "The WebAuthn PublicKeyCredential serialized with toJSON()."
+    PasskeyOptions:
+      type: "object"
+      additionalProperties: false
+      required: ["token","options"]
+      properties:
+        token:
+          type: "string"
+        options:
+          type: "object"
+          description: "WebAuthn creation or request options containing publicKey. Use parseCreationOptionsFromJSON or parseRequestOptionsFromJSON before calling the browser API."
+    PasskeyIDs:
+      type: "array"
+      items:
+        type: "string"
+    Features:
+      type: "object"
+      additionalProperties: false
+      required: ["personal","household","business"]
+      properties:
+        personal:
+          type: "boolean"
+          const: true
+        household:
+          type: "boolean"
+        business:
+          type: "boolean"
+    Workspace:
+      type: "object"
+      additionalProperties: false
+      required: ["userId","workspaceId","features"]
+      properties:
+        userId:
+          type: "string"
+          format: "uuid"
+        workspaceId:
+          type: "string"
+          format: "uuid"
+        features:
+          $ref: "#/components/schemas/Features"
+    Connection:
+      type: "object"
+      additionalProperties: false
+      required: ["id","label","revoked"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        label:
+          type: "string"
+        revoked:
+          type: "boolean"
+    Connections:
+      type: "array"
+      items:
+        $ref: "#/components/schemas/Connection"
+    NewConnection:
+      type: "object"
+      additionalProperties: false
+      required: ["label"]
+      properties:
+        label:
+          type: "string"
+          minLength: 1
+          maxLength: 120
   responses:
+    Error:
+      description: The request failed. The code is stable for the failure category.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    SessionCookie:
+      description: The session cookie was set, rotated, or cleared.
+      headers:
+        Set-Cookie:
+          schema:
+            type: string
     ProbeOK:
       description: The probe succeeded.
       content:
