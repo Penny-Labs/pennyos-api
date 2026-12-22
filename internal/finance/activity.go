@@ -161,16 +161,7 @@ func (s *scope) activityFor(accounts []*account, from, through string, limit *in
 	if len(ids) == 0 {
 		return entries, nil
 	}
-	rows, err := s.tx.Query(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
-        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result,t.details,t.detail_version
-        FROM pennyos.activity t
-        JOIN pennyos.account_sources src ON (src.workspace_id,src.account_id,src.id)=(t.workspace_id,t.account_id,t.source_id)
-            AND 'activity'=ANY(src.fields)
-        JOIN pennyos.activity_revisions r ON r.workspace_id=t.workspace_id
-            AND r.entry_id=t.id AND r.revision=t.revision
-        WHERE t.workspace_id=$1::uuid AND t.account_id::text=ANY($2)
-            AND COALESCE((t.details->>'date')::date,r.effective) BETWEEN $3::text::date AND $4::text::date
-        ORDER BY COALESCE((t.details->>'date')::date,r.effective) DESC,r.observed_at DESC,t.id LIMIT $5 OFFSET $6`, s.workspace, ids, from, through, limit, offset)
+	rows, err := s.activityRows(ids, from, through, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +174,19 @@ func (s *scope) activityFor(accounts []*account, from, through string, limit *in
 		entries = append(entries, e)
 	}
 	return entries, rows.Err()
+}
+
+func (s *scope) activityRows(ids []string, from, through string, limit *int, offset int) (pgx.Rows, error) {
+	return s.tx.Query(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
+        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result,t.details,t.detail_version
+        FROM pennyos.activity t
+        JOIN pennyos.account_sources src ON (src.workspace_id,src.account_id,src.id)=(t.workspace_id,t.account_id,t.source_id)
+            AND 'activity'=ANY(src.fields)
+        JOIN pennyos.activity_revisions r ON r.workspace_id=t.workspace_id
+            AND r.entry_id=t.id AND r.revision=t.revision
+        WHERE t.workspace_id=$1::uuid AND t.account_id::text=ANY($2)
+            AND COALESCE((t.details->>'date')::date,r.effective) BETWEEN $3::text::date AND $4::text::date
+        ORDER BY COALESCE((t.details->>'date')::date,r.effective) DESC,r.observed_at DESC,t.id LIMIT $5 OFFSET $6`, s.workspace, ids, from, through, limit, offset)
 }
 
 // A form opened before a change of authority must not silently post to

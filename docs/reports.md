@@ -74,3 +74,11 @@ Use the planning endpoint to read or replace the budget and category collection 
 Each budget uses one supported account currency. Choose a spending target and expected earnings for each date range. Periods can extend into the future but cannot overlap within a budget. A child category draws from its parent's allocation. For example, a $300 Food allocation with $100 for Dining leaves $200 for other Food spending and counts $300 toward the target. Closing locks the period's settings. New statement activity can still change actuals. Deleting the whole budget removes its periods, including closed ones, and leaves the ledger intact.
 
 The labels endpoint lists the categories and tags in use on current transactions and rules in the selected views. Rename or remove unused labels in the plan. Reclassify transactions and update dependent rules before removing an in-use label. The activity endpoint accepts an optional currency for comparisons. It defaults to USD and excludes other currencies without estimating exchange rates.
+
+## Review recurring payments
+
+The recurring endpoint compares the three most recent years of activity from included accounts in the selected views. It groups entries by account, normalized description and direction. It skips ignored and pending rows, refunds, transfers and investment activity. It recognizes weekly, biweekly, monthly, quarterly, semiannual and annual intervals, allowing some variation in posting dates. Two consecutive matching intervals are needed for the shorter cycles. Six-month and annual patterns need two observations. A changing amount can still be a recurring bill.
+
+These are suggestions. Review the amounts, dates and source entries before adding an item to the schedule. Nothing is enrolled automatically. Saving or dismissing a suggestion, marking a bill paid and tracking cancellation or a rate review only update PennyOS. They never contact a provider or change a bank balance.
+
+The schedule endpoint saves recurring items, savings targets and alert settings with the same per-selection isolation and version check as budgets. Savings progress can use a dated bank account balance or an amount entered by the user. No transfers are initiated.

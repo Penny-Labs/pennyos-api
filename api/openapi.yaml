@@ -1439,6 +1439,57 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LabelUsage" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/schedule:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: getSchedule
+      summary: Read recurring items, savings goals and balance alerts
+      description: The data is private to this selection. Updates require the current version. This endpoint never contacts a bank, changes a subscription or moves money.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Current recurring items, savings goals and balance alerts
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Schedule" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: saveSchedule
+      summary: Replace recurring items, savings goals and balance alerts
+      description: The data is private to this selection. Updates require the current version. This endpoint never contacts a bank, changes a subscription or moves money.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Schedule" }
+      responses:
+        "200":
+          description: Current recurring items, savings goals and balance alerts
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Schedule" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/recurring:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: getRecurring
+      summary: Read possible recurring bills, subscriptions and income
+      description: Compares recent intervals on each selected account and returns up to six observations per pattern. Suggestions never modify the schedule.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Current possible recurring bills, subscriptions and income
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecurringSeries" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/activity:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -1939,6 +1990,79 @@ components:
           name: { type: string }
           transactions: { type: integer, minimum: 0 }
           rules: { type: integer, minimum: 0 }
+    Schedule:
+      type: object
+      additionalProperties: false
+      required: [version, items, goals, thresholds]
+      properties:
+        version: { type: integer, minimum: 0 }
+        items: { type: array, items: { $ref: "#/components/schemas/RecurringItem" } }
+        goals: { type: array, items: { $ref: "#/components/schemas/SavingsGoal" } }
+        thresholds:
+          type: object
+          additionalProperties: false
+          required: [minimumCash, maximumCard, largeExpense]
+          properties:
+            minimumCash: { $ref: "#/components/schemas/OptionalThreshold" }
+            maximumCard: { $ref: "#/components/schemas/OptionalThreshold" }
+            largeExpense: { $ref: "#/components/schemas/OptionalThreshold" }
+    OptionalThreshold:
+      oneOf: [{ $ref: "#/components/schemas/PlanMoney" }, { type: "null" }]
+    RecurringItem:
+      type: object
+      additionalProperties: false
+      required: [id, name, kind, amount, currency, start, frequency, status, accountId, match, review, notes, reminder, paidThrough]
+      properties:
+        id: { type: string, maxLength: 80 }
+        name: { type: string, maxLength: 240 }
+        kind: { type: string, enum: [bill, subscription, income] }
+        amount: { $ref: "#/components/schemas/PlanMoney" }
+        currency: { type: string, enum: [USD, CAD, GBP, AUD, EUR, CHF] }
+        start: { type: string, format: date }
+        frequency: { type: string, enum: [once, weekly, biweekly, monthly, quarterly, semiannual, annual] }
+        status: { type: string, enum: [active, paused, cancelled, dismissed] }
+        accountId: { type: string }
+        match: { type: string, maxLength: 240 }
+        review: { type: string, enum: ["", trial, cancel, negotiate] }
+        notes: { type: string, maxLength: 1000 }
+        reminder: { type: integer, minimum: 0, maximum: 60 }
+        paidThrough: { type: string }
+    SavingsGoal:
+      type: object
+      additionalProperties: false
+      required: [id, name, target, by, accountId, saved, monthly, currency]
+      properties:
+        id: { type: string, maxLength: 80 }
+        name: { type: string, maxLength: 100 }
+        target: { $ref: "#/components/schemas/PlanMoney" }
+        by: { type: string, format: date }
+        accountId: { type: string }
+        saved: { $ref: "#/components/schemas/PlanMoney" }
+        monthly: { $ref: "#/components/schemas/PlanMoney" }
+        currency: { type: string, enum: [USD, CAD, GBP, AUD, EUR, CHF] }
+    RecurringSeries:
+      type: array
+      items:
+        type: object
+        required: [accountId, name, match, currency, kind, frequency, history]
+        properties:
+          accountId: { type: string, format: uuid }
+          name: { type: string }
+          match: { type: string }
+          currency: { type: string }
+          kind: { type: string, enum: [bill, subscription, income] }
+          frequency: { type: string, enum: [weekly, biweekly, monthly, quarterly, semiannual, annual] }
+          history:
+            type: array
+            minItems: 2
+            maxItems: 6
+            items:
+              type: object
+              required: [date, amount, entryId]
+              properties:
+                date: { type: string, format: date }
+                amount: { $ref: "#/components/schemas/PlanMoney" }
+                entryId: { type: string, format: uuid }
     TransactionDetails:
       type: object
       additionalProperties: false
