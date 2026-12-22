@@ -101,6 +101,8 @@ Each budget uses one supported account currency. Choose a spending target and ex
 
 `GET /budget-history` accepts the same dates, accounts and currency as the activity report. It reads one entry at a time and returns monthly and category totals without sending the transactions to the browser. The UI averages only months with qualifying activity. Review months with missing statements or partial imports before using an estimate.
 
+Forecast uses the same response for the last three complete months. The `bills` subtotal is part of spending. It includes bill, subscription and utility categories as well as matches to saved bills in the same currency and account. An item without an account can match any selected account. A paused or cancelled item still identifies past payments. A dismissed suggestion does not. An expense matching both a category and a schedule counts once. Refunds reduce spending and ignored portions stay out.
+
 The labels endpoint lists the categories and tags in use on current transactions and rules in the selected views. Rename or remove unused labels in the plan. Reclassify transactions and update dependent rules before removing an in-use label. The activity endpoint accepts an optional currency for comparisons. It defaults to USD and excludes other currencies without estimating exchange rates.
 
 ## Review recurring payments

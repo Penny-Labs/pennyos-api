@@ -2287,11 +2287,12 @@ components:
               percent: { type: string, pattern: '^[0-9]{1,16}([.][0-9]{1,2})?$' }
     BudgetHistory:
       type: object
-      required: [period, months, categories, income, spending, uncertain, ignored, pending]
+      required: [period, months, categories, income, spending, bills, uncertain, ignored, pending]
       properties:
         period: { $ref: "#/components/schemas/ReportPeriod" }
         income: { type: string }
         spending: { type: string }
+        bills: { type: string, description: Portion of spending from bill categories and scheduled merchants after refunds and ignored allocations. }
         uncertain: { type: integer, minimum: 0 }
         pending: { type: integer, minimum: 0 }
         ignored: { type: integer, minimum: 0 }
