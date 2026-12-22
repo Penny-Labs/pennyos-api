@@ -52,6 +52,9 @@ func Register(router chi.Router, access *identity.Service) {
 		}
 		handle("GET", "/overview", 200, getOverview)
 		handle("GET", "/activity", 200, getActivity)
+		handle("GET", "/planning", 200, getPlanning)
+		handle("PUT", "/planning", 200, savePlanning)
+		handle("GET", "/labels", 200, listLabels)
 		handle("GET", "/businesses", 200, listBusinesses)
 		handle("POST", "/businesses", 201, createBusiness)
 		handle("PUT", "/businesses/{businessId}", 200, editBusiness)

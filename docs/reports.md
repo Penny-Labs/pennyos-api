@@ -66,3 +66,11 @@ You can correct a displayed name, posting date or amount, add notes, record a pa
 Pending and ignored rows remain searchable and exportable. They contribute nothing to cash flow, movement matching or debt payments. When both flags apply, the report counts the row as ignored. The tax-deductible flag is a personal label and has no effect on calculations. Account exclusions and unsupported currencies still take precedence.
 
 The overview includes the five latest rows and category totals for the same selection as its cash flow. When saving details, send the revision and detail version that you reviewed. An HTTP 409 means another edit or an import has changed the record. Reload before retrying.
+
+## Plan spending
+
+Use the planning endpoint to read or replace the budget and category collection for the current workspace, data mode and exact set of views. Personal, Household and their combined view each have their own plan. Changing the order of selected views does not change the plan. Send back the version from the read. An HTTP 409 means you need to review the latest plan before saving.
+
+Each budget uses one supported account currency. Choose a spending target and expected earnings for each date range. Periods can extend into the future but cannot overlap within a budget. A child category draws from its parent's allocation. For example, a $300 Food allocation with $100 for Dining leaves $200 for other Food spending and counts $300 toward the target. Closing locks the period's settings. New statement activity can still change actuals. Deleting the whole budget removes its periods, including closed ones, and leaves the ledger intact.
+
+The labels endpoint lists the categories and tags in use on current transactions and rules in the selected views. Rename or remove unused labels in the plan. Reclassify transactions and update dependent rules before removing an in-use label. The activity endpoint accepts an optional currency for comparisons. It defaults to USD and excludes other currencies without estimating exchange rates.

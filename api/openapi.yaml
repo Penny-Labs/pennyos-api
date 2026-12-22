@@ -1388,6 +1388,57 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Business" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/planning:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: getPlanning
+      summary: Read categories, tags and budgets
+      description: Scoped to the exact workspace, data mode and set of views. Use the latest version to edit. A stale version returns HTTP 409.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Current categories, tags and budgets
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FinancialPlan" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: savePlanning
+      summary: Replace categories, tags and budgets
+      description: Scoped to the exact workspace, data mode and set of views. Use the latest version to edit. A stale version returns HTTP 409.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FinancialPlan" }
+      responses:
+        "200":
+          description: Current categories, tags and budgets
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FinancialPlan" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/labels:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: getLabels
+      summary: Read transaction and rule label counts
+      description: Counts use current sources in the selected views, including paused rules.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Current transaction and rule label counts
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabelUsage" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/activity:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -1398,6 +1449,10 @@ paths:
       summary: Reconcile dated activity, categories and outstanding debt in the selected views
       security: [{ session: [] }]
       parameters:
+        - name: currency
+          in: query
+          description: Include only this currency in totals, without conversion.
+          schema: { type: string, enum: [USD, CAD, GBP, AUD, EUR, CHF], default: USD }
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/Through"
         - $ref: "#/components/parameters/Accounts"
@@ -1613,7 +1668,7 @@ components:
       properties:
         from: { type: string, format: date }
         through: { type: string, format: date }
-        currency: { type: string, enum: [USD] }
+        currency: { type: string, enum: [USD, CAD, GBP, AUD, EUR, CHF] }
         mode: { type: string, enum: [actual, fixture] }
         views: { type: array, items: { type: string } }
         accountIds: { type: array, items: { type: string, format: uuid } }
@@ -1826,6 +1881,64 @@ components:
         observedAt: { type: string, format: date-time }
         importId: { type: string, format: uuid }
         original: { $ref: "#/components/schemas/RawEntry" }
+    PlanMoney:
+      type: string
+      pattern: '^[0-9]{1,16}(\.[0-9]{1,2})?$'
+    FinancialPlan:
+      type: object
+      additionalProperties: false
+      required: [version, categories, tags, budgets]
+      properties:
+        version: { type: integer, minimum: 0 }
+        categories:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, parent]
+            properties:
+              name: { type: string, minLength: 1, maxLength: 80 }
+              parent: { type: string, description: Name of a root category or an empty string. }
+        tags: { type: array, items: { type: string, maxLength: 80 } }
+        budgets: { type: array, items: { $ref: "#/components/schemas/Budget" } }
+    Budget:
+      type: object
+      additionalProperties: false
+      required: [id, name, currency, periods]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 80 }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        currency: { type: string, enum: [USD, CAD, GBP, AUD, EUR, CHF] }
+        periods: { type: array, items: { $ref: "#/components/schemas/BudgetPeriod" } }
+    BudgetPeriod:
+      type: object
+      additionalProperties: false
+      required: [from, through, target, earnings, closed, allocations]
+      properties:
+        from: { type: string, format: date }
+        through: { type: string, format: date }
+        target: { $ref: "#/components/schemas/PlanMoney" }
+        earnings: { $ref: "#/components/schemas/PlanMoney" }
+        closed: { type: boolean }
+        allocations:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [category, amount]
+            properties:
+              category: { type: string }
+              amount: { $ref: "#/components/schemas/PlanMoney" }
+    LabelUsage:
+      type: array
+      items:
+        type: object
+        required: [kind, name, transactions, rules]
+        properties:
+          kind: { type: string, enum: [category, tag] }
+          name: { type: string }
+          transactions: { type: integer, minimum: 0 }
+          rules: { type: integer, minimum: 0 }
     TransactionDetails:
       type: object
       additionalProperties: false

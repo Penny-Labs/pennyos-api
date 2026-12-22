@@ -2,6 +2,7 @@ package finance
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -34,6 +35,10 @@ func normalizeCash(raw *string, signed bool) error {
 
 func validText(v string, max int) bool {
 	return strings.TrimSpace(v) != "" && utf8.RuneCountInString(v) <= max && strings.IndexFunc(v, unicode.IsControl) < 0
+}
+
+func supportedCurrency(currency string) bool {
+	return slices.Contains([]string{"USD", "CAD", "EUR", "GBP", "AUD", "CHF"}, currency)
 }
 
 func validDate(value string) bool {

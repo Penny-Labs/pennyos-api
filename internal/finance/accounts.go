@@ -2,7 +2,6 @@ package finance
 
 import (
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -76,7 +75,7 @@ func (s *scope) validateAccount(input accountInput, id string) error {
 	if !validText(input.Name, 120) {
 		return invalid("invalid_name")
 	}
-	if !slices.Contains([]string{"USD", "CAD", "EUR", "GBP", "AUD", "CHF"}, input.Currency) {
+	if !supportedCurrency(input.Currency) {
 		return invalid("unsupported_currency")
 	}
 	if input.Method != "reported" && (input.Method != "components" || !caps.Holdings) {

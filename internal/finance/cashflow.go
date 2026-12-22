@@ -81,6 +81,12 @@ func getActivity(s *scope, _ *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if currency, ok := s.query["currency"]; ok {
+		if len(currency) != 1 || !supportedCurrency(currency[0]) {
+			return nil, invalid("unsupported_currency")
+		}
+		p.Currency = currency[0]
+	}
 	return s.activityReport(p)
 }
 
