@@ -1853,6 +1853,10 @@ paths:
       summary: Read possible recurring bills, subscriptions and income
       description: Compares recent intervals on each selected account and returns up to six observations per pattern. Suggestions never modify the schedule.
       parameters:
+        - name: suggestions
+          in: query
+          description: Set to false with tracked=true to restrict the result to account-linked reminders and omit unrelated patterns.
+          schema: { type: boolean, default: true }
         - name: tracked
           in: query
           description: Include history for account-linked scheduled items even before a pattern emerges. Such rows have trackedOnly set and use the saved frequency.

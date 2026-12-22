@@ -103,25 +103,32 @@ func cadence(history []occurrence) string {
 }
 
 func recurringSuggestions(s *scope, _ *http.Request) (any, error) {
-	tracked := map[recurringKey][]recurringItem{}
-	if values, ok := s.query["tracked"]; ok {
-		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+	for _, key := range []string{"tracked", "suggestions"} {
+		if values, ok := s.query[key]; ok && (len(values) != 1 || (values[0] != "true" && values[0] != "false")) {
 			return nil, invalid("invalid_selection")
 		}
-		if values[0] == "true" {
-			plan, err := s.schedule()
-			if err != nil {
-				return nil, err
-			}
-			for _, item := range plan.Items {
-				if item.AccountID == "" || item.Status == "dismissed" {
-					continue
-				}
-				match := cmp.Or(item.Match, seriesName(item.Name))
-				k := recurringKey{item.AccountID, match, item.Kind == "income"}
-				tracked[k] = append(tracked[k], item)
-			}
+	}
+	suggest := s.query.Get("suggestions") != "false"
+	tracked := map[recurringKey][]recurringItem{}
+	linked := map[string]bool{}
+	if s.query.Get("tracked") == "true" {
+		plan, err := s.schedule()
+		if err != nil {
+			return nil, err
 		}
+		for _, item := range plan.Items {
+			if item.AccountID == "" || item.Status == "dismissed" {
+				continue
+			}
+			match := cmp.Or(item.Match, seriesName(item.Name))
+			k := recurringKey{item.AccountID, match, item.Kind == "income"}
+			tracked[k] = append(tracked[k], item)
+			linked[item.AccountID] = true
+		}
+	}
+	results := []recurringSeries{}
+	if !suggest && len(linked) == 0 {
+		return results, nil
 	}
 	accounts, err := s.accounts("")
 	if err != nil {
@@ -129,11 +136,10 @@ func recurringSuggestions(s *scope, _ *http.Request) (any, error) {
 	}
 	var ids []string
 	for _, a := range accounts {
-		if a.Included && a.Capabilities.Activity {
+		if a.Included && a.Capabilities.Activity && (suggest || linked[a.ID]) {
 			ids = append(ids, a.ID)
 		}
 	}
-	results := []recurringSeries{}
 	if len(ids) == 0 {
 		return results, nil
 	}
@@ -150,7 +156,7 @@ func recurringSuggestions(s *scope, _ *http.Request) (any, error) {
 			return nil, err
 		}
 		k, ok := e.recurringKey()
-		if !ok {
+		if !ok || (!suggest && len(tracked[k]) == 0) {
 			continue
 		}
 		item := series[k]

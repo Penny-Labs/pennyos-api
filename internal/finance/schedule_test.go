@@ -68,6 +68,16 @@ func TestRecurringSuggestionsAndSchedule(t *testing.T) {
 	}
 	f.request("PUT", "schedule", plan, 200)
 	f.request("PUT", "schedule", plan, 409)
+	scheduled := f.with("tracked=true&suggestions=false")
+	linked := decode[[]recurringSeries](t, scheduled.request("GET", "recurring", nil, 200))
+	if len(linked) != 1 || linked[0].Match != "studio" || len(linked[0].History) != 2 || linked[0].History[0].Date != "2026-02-28" {
+		t.Fatalf("unrelated suggestions or ignored payments in scheduled history: %+v", linked)
+	}
+	f.with("suggestions=invalid").request("GET", "recurring", nil, 400)
+	f.with("suggestions=false&suggestions=true").request("GET", "recurring", nil, 400)
+	if len(decode[[]recurringSeries](t, f.with("tracked=true&suggestions=false&mode=fixture").request("GET", "recurring", nil, 200))) != 0 {
+		t.Fatal("scheduled history crossed record modes")
+	}
 	next := decode[schedule](t, f.request("GET", "schedule", nil, 200))
 	if next.Version != 1 || *next.Thresholds.MinimumCash != "25.00" || len(next.Items) != 1 || next.Goals[0].Target != "1000.00" {
 		t.Fatal("missing saved schedule")

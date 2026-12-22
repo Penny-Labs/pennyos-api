@@ -107,7 +107,9 @@ The labels endpoint lists the categories and tags in use on current transactions
 
 The recurring endpoint compares the three most recent years of activity from included accounts in the selected views. It groups entries by account, normalized description and direction. It skips ignored and pending rows, refunds, transfers and investment activity. It recognizes weekly, biweekly, monthly, quarterly, semiannual and annual intervals, allowing some variation in posting dates. Two consecutive matching intervals are needed for the shorter cycles. Six-month and annual patterns need two observations. A changing amount can still be a recurring bill.
 
-These are suggestions. Review the amounts, dates and source entries before adding an item to the schedule. Nothing is enrolled automatically. Saving or dismissing a suggestion, marking a bill paid and tracking cancellation or a rate review only update PennyOS. They never contact a provider or change a bank balance.
+Use `GET /recurring?tracked=true&suggestions=false` to check only the history of saved, account-linked items. This includes the first recorded payment, even before there is enough history to infer an interval. Use `GET /recurring?tracked=true` to also look for new patterns.
+
+Review suggested amounts, dates and source entries before adding an item to the schedule. Nothing is enrolled automatically. Saving or dismissing a suggestion, marking a bill paid and tracking cancellation or a rate review only update PennyOS. They never contact a provider or change a bank balance.
 
 The schedule endpoint saves recurring items, savings targets and alert settings with the same per-selection isolation and version check as budgets. Savings progress can use a dated bank account balance or an amount entered by the user. No transfers are initiated.
 
