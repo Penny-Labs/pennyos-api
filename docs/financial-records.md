@@ -17,7 +17,22 @@ Start with `POST /accounts`. A checking account with an opening balance can use 
 }
 ```
 
-The optional `institution` field lets you name two accounts “Checking” and distinguish Wells Fargo from Chase. Use the account ID for transactions, rules and imports. Editing the bank name keeps that ID and the account history. On `PUT /accounts/{accountId}`, omit `institution` to keep it or send an empty string to remove it. The API stores the name locally and never contacts the bank.
+The optional `institution` field lets you name two accounts “Checking” and distinguish Wells Fargo from Chase. Use the account ID for transactions, rules and imports. Editing the bank name keeps that ID and the account history. On `PUT /accounts/{accountId}`, omit `institution` to keep it or send an empty string to remove it. Saving a name only updates local records.
+
+### Bank icons
+
+The picker searches names locally. For a recognized result, the UI can request an icon such as `GET /institutions/chase/icon`. After checking workspace access, the API looks for an icon on the institution’s public HTTPS page, then tries `/favicon.ico`. It accepts only directory IDs. Neither a manually entered name nor a URL can supply a network destination.
+
+The website sees your server’s public IP address. It receives no account data, cookies, search text or credentials. This feature requires outbound DNS and HTTPS for icons only. Blocking egress leaves account entry and statement imports available with initials. The API returns supported raster icons with `Cache-Control: no-store`. It does not retain the images, include them in backups or connect to online banking.
+
+The [common institutions](../internal/institution/brands.tsv) and [U.S. directory](../internal/institution/registry.tsv) contain IDs and hostnames. To refresh the latter, download `financial_institutions.json` from the [pinned registry revision](https://github.com/Lend-Pathway/us-financial-institution-registry/tree/eeee14564f33e4c915ff68dcdf5ac48c301da8a9) and run the following commands. Review the hostnames and [license](../internal/institution/LICENSE-registry.txt) before committing. Only unambiguous names with websites are eligible.
+
+```sh
+python3 scripts/institution-sites.py < financial_institutions.json > internal/institution/registry.tsv
+go test ./internal/institution
+```
+
+For an optional check against four public bank sites, run `go test -tags=websites -count=1 -v ./internal/institution`. The standard suite uses simulated websites.
 
 Use `?mode=fixture` consistently for sample data. This creates a separate set of records even in the same workspace. Requests default to actual records. The API rejects simulation modes. A source label is a human description of a statement. It cannot connect an institution.
 

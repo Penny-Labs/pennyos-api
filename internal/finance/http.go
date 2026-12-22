@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/penny-labs/pennyos-api/internal/identity"
+	"github.com/penny-labs/pennyos-api/internal/institution"
 )
 
 type scope struct {
@@ -47,6 +48,7 @@ var (
 
 func Register(router chi.Router, access *identity.Service) {
 	router.Route("/workspaces/{workspaceId}/finance", func(r chi.Router) {
+		r.Get("/institutions/{institutionId}/icon", institutionIcon(access, institution.NewClient()))
 		handle := func(method, path string, status int, fn operation) {
 			r.Method(method, path, handler(access, status, fn))
 		}
@@ -111,6 +113,27 @@ func Register(router chi.Router, access *identity.Service) {
 		handle("PUT", "/imports/{importId}/classification", 200, editPreview)
 		handle("POST", "/imports/{importId}/apply", 200, applyImport)
 	})
+}
+
+func institutionIcon(access *identity.Service, client *institution.Client) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		// Finish the access check and release the database connection before
+		// waiting on a public website. No account record is read or sent.
+		if err := access.WithinWorkspace(r, func(pgx.Tx, string) error { return nil }); err != nil {
+			writeError(w, err)
+			return
+		}
+		icon, err := client.Fetch(r.Context(), chi.URLParam(r, "institutionId"))
+		if err != nil {
+			writeError(w, missing)
+			return
+		}
+		w.Header().Set("Content-Type", icon.Type)
+		_, _ = w.Write(icon.Data)
+	}
 }
 
 func handler(access *identity.Service, status int, fn operation) http.HandlerFunc {

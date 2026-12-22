@@ -57,6 +57,17 @@ func TestAccountInstitutions(t *testing.T) {
 	checkBank(f.detail(second.ID).account, "Chase")
 }
 
+func TestIconLookupRequiresWorkspaceAccess(t *testing.T) {
+	f := newFixture(t)
+	path := "institutions/unknown-bank/icon"
+	f.request("GET", path, nil, 404)
+	other := *f
+	other.workspace = newFixture(t).workspace
+	other.request("GET", path, nil, 403)
+	other.session = ""
+	other.request("GET", path, nil, 401)
+}
+
 func TestInstitutionValidation(t *testing.T) {
 	f := newFixture(t)
 	input := newAccountInput("card")

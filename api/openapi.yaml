@@ -2019,6 +2019,37 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/BalanceSheet" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/institutions/{institutionId}/icon:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - name: institutionId
+        in: path
+        required: true
+        description: A public directory identifier such as chase or wells-fargo. Never a URL or an account ID.
+        schema: { type: string, pattern: "^[a-z0-9-]+$" }
+    get:
+      operationId: getInstitutionIcon
+      summary: Fetch a public website icon for immediate display
+      description: >
+        Checks workspace access and fetches an icon from the public institution directory over HTTPS.
+        No credentials or account details go to the website. Artwork is never persisted.
+        If the site is unknown or unavailable, display initials.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: A raster image of at most 256 KiB
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            image/png: {}
+            image/jpeg: {}
+            image/gif: {}
+            image/webp: {}
+            image/x-icon: {}
+        "404":
+          $ref: "#/components/responses/Error"
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/overview:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
