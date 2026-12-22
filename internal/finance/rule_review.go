@@ -155,7 +155,7 @@ func (s *scope) reviewActivity(accountID, sourceID, importID string, review *rul
 		FROM pennyos.activity t JOIN pennyos.activity_revisions r
 		  ON (t.workspace_id,t.id,t.revision)=(r.workspace_id,r.entry_id,r.revision)
 		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid
-		  AND ($4='' OR r.import_id::text=$4)
+		  AND t.removed_at IS NULL AND ($4='' OR r.import_id::text=$4)
 		ORDER BY t.id`, s.workspace, accountID, sourceID, importID)
 	if err != nil {
 		return err

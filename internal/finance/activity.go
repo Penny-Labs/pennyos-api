@@ -154,6 +154,7 @@ func (s *scope) persistRows(a *account, src, job string, rows []importRow) error
 }
 
 type activityFilter struct {
+	removed  bool
 	limit    *int
 	offset   int
 	importID string
@@ -187,7 +188,7 @@ func (s *scope) activityFor(accounts []*account, from, through string, filter ac
 	return entries, rows.Err()
 }
 
-const currentActivity = `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
+const selectedActivity = `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
         COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result,t.details,t.detail_version,t.split_plan
         FROM pennyos.activity t
         JOIN pennyos.account_sources src ON (src.workspace_id,src.account_id,src.id)=(t.workspace_id,t.account_id,t.source_id)
@@ -196,8 +197,14 @@ const currentActivity = `SELECT t.id::text,t.account_id::text,t.source_id::text,
             AND r.entry_id=t.id AND r.revision=t.revision
         WHERE t.workspace_id=$1::uuid AND t.account_id::text=ANY($2)`
 
+const currentActivity = selectedActivity + " AND t.removed_at IS NULL"
+
 func (s *scope) activityRows(ids []string, from, through string, filter activityFilter) (pgx.Rows, error) {
-	return s.tx.Query(s.ctx, currentActivity+`
+	query := currentActivity
+	if filter.removed {
+		query = selectedActivity + " AND t.removed_at IS NOT NULL"
+	}
+	return s.tx.Query(s.ctx, query+`
             AND COALESCE((t.details->>'date')::date,r.effective) BETWEEN $3::text::date AND $4::text::date
             AND ($7::text='' OR r.import_id=NULLIF($7::text,'')::uuid)
         ORDER BY COALESCE((t.details->>'date')::date,r.effective) DESC,r.observed_at DESC,t.id LIMIT $5 OFFSET $6`,
@@ -257,10 +264,10 @@ func accountCategories(s *scope, r *http.Request) (any, error) {
 		SELECT COALESCE(t.correction->>'category', NULLIF(t.rule_result->>'category',''), r.data->>'category') AS category
 		FROM pennyos.activity t JOIN pennyos.activity_revisions r
 			ON (r.workspace_id,r.entry_id,r.revision)=(t.workspace_id,t.id,t.revision)
-		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid
+		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid AND t.removed_at IS NULL
 		UNION ALL
 		SELECT part->>'category' FROM pennyos.activity t CROSS JOIN LATERAL jsonb_array_elements(t.split_plan->'parts') part
-		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid
+		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid AND t.removed_at IS NULL
 		UNION ALL
 		SELECT definition->>'category' FROM pennyos.transaction_rules WHERE workspace_id=$1::uuid AND account_id=$2::uuid
 	)
@@ -299,6 +306,9 @@ func addTransaction(s *scope, r *http.Request) (any, error) {
 	rows := []importRow{row}
 	if err = s.plan(a.ID, src, rows); err != nil {
 		return nil, err
+	}
+	if rows[0].Action == "error" {
+		return nil, &problem{http.StatusConflict, "transaction_removed"}
 	}
 	if rows[0].Action == "update" {
 		return nil, conflict
@@ -345,11 +355,15 @@ func scanTransaction(row pgx.Row) (transaction, error) {
 }
 
 func (s *scope) transaction(id string) (transaction, error) {
+	return s.transactionInState(id, false)
+}
+
+func (s *scope) transactionInState(id string, removed bool) (transaction, error) {
 	e, err := scanTransaction(s.tx.QueryRow(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
         COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result,t.details,t.detail_version,t.split_plan
         FROM pennyos.activity t JOIN pennyos.activity_revisions r
         ON r.workspace_id=t.workspace_id AND r.entry_id=t.id AND r.revision=t.revision
-        WHERE t.workspace_id=$1::uuid AND t.id::text=$2`, s.workspace, id))
+        WHERE t.workspace_id=$1::uuid AND t.id::text=$2 AND (t.removed_at IS NOT NULL)=$3`, s.workspace, id, removed))
 	if err != nil {
 		return e, err
 	}

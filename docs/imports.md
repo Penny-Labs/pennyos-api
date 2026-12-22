@@ -192,6 +192,14 @@ To save a classification and mark it reviewed together, include `"reviewed": tru
 }
 ```
 
+### Remove or restore a manual entry
+
+Open a manual transaction and choose **Remove manual entry**. Confirm the amount and account. PennyOS leaves the dated balance, source history and saved schedule alone. The entry stops contributing to reports, balance checks and budgets. To bring it back, open **Removed manual entries** in Transactions for that period or in the original account. Restoring also brings back notes, tags, reviews and any split.
+
+An imported entry stays tied to its statement. Use **Edit details** to ignore it in cash flow or correct its classification. To fix a statement itself, review and apply an updated file with the same transaction IDs.
+
+For API clients, use `PUT /transactions/{entryId}/removal` with the most recent `reviewKey` and `removed` set to `true`. The same endpoint with `false` restores the entry. Get the new key from `GET /transactions/removed`. That list uses the selected views, accounts and effective transaction dates. Use `offset` and `limit` to page through it. Omitted dates default to the current month through today. The original external ID remains reserved so an old retry or a CSV with the same ID cannot silently recreate a removed transaction.
+
 ## Verification
 
 With a freshly migrated disposable database and the test URLs from the [API guide](../README.md), run `go test -count=1 -v ./internal/finance`. The PostgreSQL suite checks inspection without persistence, scoped account filtering, preserving mapped source values, generated IDs, an injected failure during the final status update, a clean retry, duplicate and overlapping files, preserved corrections and cross-workspace denial. It also exercises invalid dates, currencies, malformed rows, line 502, multi-megabyte uploads, stale decisions on later pages, cancellation, expiry, manual retries, preview deletion, rule priority, matching across pages and rollback of stale confirmations.

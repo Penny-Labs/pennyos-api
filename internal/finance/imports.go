@@ -94,7 +94,7 @@ func (s *scope) plan(accountID, src string, rows []importRow) error {
 	// Look up each current revision by its full key. An unconstrained join
 	// can scan a freshly imported account once per batch before PostgreSQL
 	// has statistics for it.
-	existing, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.revision,t.correction IS NOT NULL OR t.split_plan IS NOT NULL,r.data,t.details ? 'tags'
+	existing, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.revision,t.correction IS NOT NULL OR t.split_plan IS NOT NULL,r.data,t.details ? 'tags',t.removed_at IS NOT NULL
         FROM pennyos.activity t
         CROSS JOIN LATERAL (
             SELECT data FROM pennyos.activity_revisions
@@ -111,11 +111,16 @@ func (s *scope) plan(accountID, src string, rows []importRow) error {
 		var version int
 		var corrected bool
 		var data entryData
-		var manualTags bool
-		if err := existing.Scan(&id, &version, &corrected, &data, &manualTags); err != nil {
+		var manualTags, removed bool
+		if err := existing.Scan(&id, &version, &corrected, &data, &manualTags, &removed); err != nil {
 			return err
 		}
 		row := &rows[index[id]]
+		if removed {
+			row.Action = "error"
+			row.Error = "This ID belongs to a removed manual transaction. Restore it or use a different transaction ID."
+			continue
+		}
 		row.Previous = version
 		row.Preserved = corrected
 		row.ManualTags = manualTags

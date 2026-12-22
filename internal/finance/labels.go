@@ -33,7 +33,7 @@ func (s *scope) labelUsage() ([]labelUsage, error) {
 		JOIN pennyos.account_sources src ON (src.workspace_id,src.account_id,src.id)=(t.workspace_id,t.account_id,t.source_id)
 			AND 'activity'=ANY(src.fields)
 		JOIN pennyos.activity_revisions r ON (r.workspace_id,r.entry_id,r.revision)=(t.workspace_id,t.id,t.revision)
-		WHERE t.workspace_id=$1 AND t.account_id::text=ANY($2)
+		WHERE t.workspace_id=$1 AND t.account_id::text=ANY($2) AND t.removed_at IS NULL
 		UNION ALL
 		SELECT definition->>'category',definition->'tags',true,NULL FROM pennyos.transaction_rules
 		WHERE workspace_id=$1 AND account_id::text=ANY($2)

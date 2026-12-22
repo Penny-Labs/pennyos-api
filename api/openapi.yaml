@@ -1095,6 +1095,62 @@ paths:
                 properties:
                   updated: { type: integer, minimum: 1 }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/transactions/removed:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: removedTransactions
+      summary: List recoverable manual entries by effective transaction date
+      description: Uses the same selected accounts, active sources and dates as the transaction list. Removed entries are absent from reports.
+      security: [{ session: [] }]
+      parameters:
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/Through"
+        - $ref: "#/components/parameters/Accounts"
+        - $ref: "#/components/parameters/ListOffset"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 25 }
+      responses:
+        "200":
+          description: Removed manual entries, newest transaction dates first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Transaction" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/transactions/{entryId}/removal:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/EntryID"
+    put:
+      operationId: changeTransactionRemoval
+      summary: Remove or restore a manually entered transaction
+      description: Send removed=true to remove an active manual entry or false to restore it. Use the review key from the current list. Statement entries cannot be removed. The external ID stays reserved for safe retries.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reviewKey, removed]
+              additionalProperties: false
+              properties:
+                reviewKey: { type: string, pattern: '^[0-9a-f]{32}$' }
+                removed: { type: boolean }
+      responses:
+        "200":
+          description: Manual transaction changed with its original history intact
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordID" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/transactions/{entryId}:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"

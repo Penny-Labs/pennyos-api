@@ -86,6 +86,8 @@ func Register(router chi.Router, access *identity.Service) {
 		handle("GET", "/accounts/{accountId}/transactions", 200, accountTransactions)
 		handle("GET", "/accounts/{accountId}/categories", 200, accountCategories)
 		handle("POST", "/transactions/batch", 200, editTransactions)
+		handle("GET", "/transactions/removed", 200, removedTransactions)
+		handle("PUT", "/transactions/{entryId}/removal", 200, changeTransactionRemoval)
 		handle("GET", "/transactions/{entryId}", 200, getTransaction)
 		handle("PUT", "/transactions/{entryId}/details", 200, editTransactionDetails)
 		handle("PUT", "/transactions/{entryId}/splits", 200, editSplits)

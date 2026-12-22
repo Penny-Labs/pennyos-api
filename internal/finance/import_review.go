@@ -58,7 +58,7 @@ func (s *scope) attachActivity(job importJob) error {
 		JOIN pennyos.activity_revisions r
 		  ON (r.workspace_id,r.entry_id,r.revision)=(t.workspace_id,t.id,t.revision)
 		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid
-		  AND 'activity'=ANY(s.fields) AND t.external_id=ANY($4)`, s.workspace, job.AccountID, job.SourceID, ids)
+		  AND t.removed_at IS NULL AND 'activity'=ANY(s.fields) AND t.external_id=ANY($4)`, s.workspace, job.AccountID, job.SourceID, ids)
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func (s *scope) filteredRows(job *importJob, filter string, offset, limit int) e
 			COALESCE(r.data,d.decision->'entry') AS entry,t.split_plan IS NOT NULL AS split
 		FROM decisions d
 		LEFT JOIN pennyos.activity t ON t.workspace_id=$1::uuid AND t.account_id=$4::uuid AND t.source_id=$5::uuid
-			AND t.external_id=d.decision->'entry'->>'externalId'
+			AND t.removed_at IS NULL AND t.external_id=d.decision->'entry'->>'externalId'
 			AND ($6 OR d.decision->>'preserved'='true' OR d.decision->>'action'='duplicate')
 			AND EXISTS (SELECT FROM pennyos.account_sources a WHERE a.workspace_id=$1::uuid
 			    AND a.account_id=$4::uuid AND a.id=$5::uuid AND 'activity'=ANY(a.fields))
