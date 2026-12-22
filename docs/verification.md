@@ -4,22 +4,34 @@ PennyOS runs with a Go API, PostgreSQL and the [Nuxt UI](https://github.com/Penn
 
 ## Current local checks on schema 16
 
-For local testing, pair [API daf2f0c](https://github.com/Penny-Labs/pennyos-api/commit/daf2f0c83c85ae5b0f89a36d1b42f4196692a74f) with [UI d607095](https://github.com/Penny-Labs/pennyos-app/commit/d607095054078e352a23bbc1650bf6205f048171). Before upgrading records you plan to keep, [back up the database and preserve its key](deploy-and-test.md#back-up-the-local-compose-app).
+For local testing, pair [API 41b7d2d](https://github.com/Penny-Labs/pennyos-api/commit/41b7d2dca59d0151a9c55882910fb97ff3229830) with [UI a2702c3](https://github.com/Penny-Labs/pennyos-app/commit/a2702c3c32f17fe56370986af3eeda983f72fd34). Before upgrading records you plan to keep, [back up the database and preserve its key](deploy-and-test.md#back-up-the-local-compose-app).
+
+The Compose quick start builds both checkouts locally. For a [private Helm installation](deploy-and-test.md#choose-the-builds-and-browser-address), the following values pin the images published by [API CI](https://github.com/Penny-Labs/pennyos-api/actions/runs/50983149570) and [UI CI](https://github.com/Penny-Labs/pennyos-app/actions/runs/50983348023). The example charts rendered locally with these exact values. The API image targets Linux amd64. The UI index covers Linux amd64 and arm64.
+
+```sh
+API_DIGEST=sha256:1c6992707b7e94dc9f7ee047df901f03e6e1456b15cf31ed077bf07d2e2de6da
+UI_DIGEST=sha256:152c64985332bd542d6c7cc3074f6df54dfe23319419438f3897f242d2f8dc0a
+```
 
 | Check | Observed result |
 | --- | --- |
 | API on PostgreSQL 18.7 | `make integration-check` verified HTTP 503 before migration and 200 after, then exercised identity and finance with the restricted login. `go test -count=1 -race ./...`, `make check`, `make contract-check`, `go mod tidy -diff` and `golangci-lint run ./...` passed. |
-| UI checks | In the UI checkout, `yarn typecheck`, `yarn lint`, all 30 tests in `yarn test:unit` and 22 Chromium scenarios in `yarn test:e2e` passed. The last command uses a fixture API. |
+| UI checks | In the UI checkout, `yarn typecheck`, `yarn lint`, all 30 tests in `yarn test:unit` and 24 Chromium scenarios in `yarn test:e2e` passed. The last command uses a fixture API. |
 | [Production UI with the local API](https://github.com/Penny-Labs/pennyos-app#exercise-the-real-api-locally) | `yarn test:paired` passed 51 Chromium scenarios. `yarn test:paired --browser=webkit --grep-invert 'enroll, create and switch'` and the same command with `--browser=firefox` passed 50 each. The excluded journey uses a Chromium virtual passkey. |
 | Packaging | The locally built API image passed `make e2e-test`. Both Helm charts passed strict lint and rendering with default and example values. Both packaged successfully. |
-| Packaged pair | A local enrollment and MFA login worked with the API and database on an internal Docker network. Applying 684 purchases of $1.25 twice counted 684 purchases and $855 once. After the containers were removed and recreated with the same volume and key, the session, $350 balance, corrected category and review status survived. |
+| Packaged pair | A local enrollment and MFA login worked with the API and database on an internal Docker network. Applying the same 684 purchases of $1.25 twice left 684 purchases and $855 in spending. After the containers were removed and recreated with the same volume and key, the session, $350 balance, corrected category and review status survived. |
+| Published pair | A second run pulled both digests above and used the amd64 API and arm64 UI on loopback. After restoring the database, a fresh MFA sign-in showed the $350 balance, $855 in spending and the reviewed purchase with its corrected category. The restore checks below passed with both the published and local builds. |
 | Local backup and restore | Two runs of `make app-backup` created different directories with mode 0700 and dumps with mode 0600. After shutdown, starting PostgreSQL alone made a backup possible without running migrations. Restoring to an empty database kept 684 purchases, 1,368 import rows and the category edit. The previous session, a pending sign-in, a draft upload and its raw data were absent. A fresh sign-in worked with the original authenticator and key. The source records stayed intact. |
 | Reports and downloads | A JSON export included all 687 matching transactions after adding a manual purchase and two dividends. Net worth was $650, including $320 in investments. The portfolio statement showed only investments. A 30-account print check spanned three pages with a known subtotal, an unconverted GBP balance and an unknown value. |
 | Browser accessibility and network | Automated axe-core WCAG 2.0 and 2.1 A and AA checks covered 36 screen and dialog states at 390 and 1440 CSS pixels. All 72 checks reported no violations or horizontal overflow. There were no page errors or off-site browser requests. The [local browser test](https://github.com/Penny-Labs/pennyos-app/blob/main/tests/local-only.live.ts) also blocks outside HTTP requests during chart and report use. |
 
 ### Upgrading saved data
 
-Two rehearsals used fresh PostgreSQL 18.7 databases populated with the older application's integration suite. The checks compared row counts and checksums over all original columns before and after migration. Both ended on clean schema 16.
+**Compose from schema 6 to 16.** The original API at `d94a2de` and UI at `657fd05` saved three imports. One posted a $10 purchase, one rejected a different column layout and one stopped a 684-row statement at line 502. The current `make app-backup` command backed up the old database before `make app-up` upgraded it. The matching key, session, applied transaction and all three saved imports survived.
+
+At 390 CSS pixels, both failed imports offered updated instructions and could be deleted. The applied purchase remained. A rule tested against the same 684-row statement categorized all rows before applying them. The import review showed $855, and the full list showed $865. After `make app-down` and `make app-up`, all 685 transactions and the separate $350 balance remained. This used an isolated Compose project and a temporary loopback port.
+
+**Database upgrades from schemas 9 and 15.** Two rehearsals used fresh PostgreSQL 18.7 databases populated by the integration suite for each prior version. The checks compared row counts and checksums over all original columns before and after migration. Both ended on clean schema 16.
 
 - **9 to 16** started at `c1c35d3`. All 22 original tables matched, including 71 accounts, 76 sources, 1,746 transactions, 1,751 revisions, 99 imports and 5,293 import rows. Repeating `migrate up` left the ledger clean. Checks also covered the defaults for transaction details, removals, archived accounts, session persistence, plans and rule timestamps.
 - **15 to 16** started at `cf32094`. All 23 original tables matched, including 103 accounts, 1,938 transactions, 1,949 revisions, 135 imports, 5,495 import rows and 11 saved plans. No existing transaction became a removed entry.
@@ -38,7 +50,15 @@ A local comparison used 50,000 USD purchases of $1.25 in one bank account and ca
 
 The comparison sampled `runtime.MemStats.HeapAlloc` every 5 ms after a garbage collection for each of three requests per version. It measures the local Go test process, including response validation. It excludes PostgreSQL, file upload and browser memory. Total allocations over the request were higher than the live peak. The number of distinct categories and movement references still affects memory. See the [streaming coverage tests](../internal/finance/overview_activity_test.go).
 
-A second check at `512491d` added a $223.45 utility expense to 50,000 purchases on one date. The monthly summary returned $62,723.45 of spending, including $223.45 in bills, in 494 bytes of JSON. Exactly one expense met the $100 alert threshold. That response was 220 bytes. These are examples for those inputs. Detailed activity and the Transactions screen still load all transactions for the selected period to support filtering, sorting and exports. Narrow the dates or accounts when reviewing especially large histories.
+A second check at `512491d` added a $223.45 utility expense to 50,000 purchases on one date. The monthly summary returned $62,723.45 of spending, including $223.45 in bills, in 494 bytes of JSON. Exactly one expense met the $100 alert threshold. That response was 220 bytes. These are examples for those inputs.
+
+### Searching and exporting a large period
+
+In a separate Docker trial at 390 CSS pixels, Transactions loaded 50,001 purchases across 26 dates. The first page had 25 entries and the last had one. Searching for the single utility payment left a $223.45 purchase. The filtered JSON export contained just that entry. The full export contained 50,001 distinct descriptions and $62,723.45 of spending.
+
+The API finishes reconciling movements and releases its workspace lock before encoding each record into a buffered response. The UI server forwards the successful JSON stream as the browser reads it. In this trial the list became usable in 2.9 seconds, compared with 3.4 seconds before the change. The [API tests](../internal/finance/cashflow_test.go) check JSON equivalence and interrupted writes. The [UI proxy tests](https://github.com/Penny-Labs/pennyos-app/blob/main/tests/access.spec.ts) check progressive delivery, cancellation and error handling.
+
+The selected period still determines how much data the browser needs for instant filtering, sorting and exports. The trial transferred about 30 MB. Narrow the dates or accounts when reviewing especially large histories. Import review and account activity already request one page at a time.
 
 ## Original phase coverage
 
