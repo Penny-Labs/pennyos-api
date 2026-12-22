@@ -59,6 +59,14 @@ History uses only actual authoritative observations in the requested range. For 
 
 To verify these results on a disposable, migrated database, run `go test -count=1 -v ./internal/finance` with both test URLs. The combined example checks $235,525.50 in assets less $2,625 in separately deducted debt for $232,900.50 net worth. Its $29,350.50 portfolio is already in the asset total. A $60,000 mortgage already reflected in property equity takes gross debt to $62,625 and does not reduce net worth again.
 
+## Compare a bank or card statement
+
+Use `GET /accounts/{accountId}/balance-check` under the workspace finance path. Pass the activity `sourceId`, the date of the end-of-day `opening` balance and a later `through` date. The opening value must be known on that exact date. The check starts the next day and includes the closing day. A newer correction on either date takes precedence, including a correction to unknown.
+
+A bank account with $500 at opening, $80 received and $35 paid has an expected balance of $545. A reported $540 closing balance gives a difference of −$5. For cards, charges increase the amount owed and payments reduce it. Without a dated closing amount, the expected amount is available and the difference is null. The check never writes a valuation.
+
+The comparison uses edited posting dates and signed amounts. Pending entries stay out. Posted transfers, unclassified transactions and split purchases count once at their full signed value. Ignored activity can still have posted at the bank, so it counts by default. Set `omitIgnored=true` to skip fully ignored entries. Ignoring just one part of a purchase does not change its posted amount.
+
 ## Review transactions
 
 You can correct a displayed name, posting date or amount, add notes, record a payment channel and assign tags. The latest statement and its original revisions stay available. Clear an override to follow the statement again. A changed date moves the transaction to the corrected period. A changed amount affects cash flow, while dated balance observations continue to determine net worth.
@@ -67,11 +75,19 @@ Pending and ignored rows remain searchable and exportable. They contribute nothi
 
 The overview includes the five latest rows and category totals for the same selection as its cash flow. When saving details, send the revision and detail version that you reviewed. An HTTP 409 means another edit or an import has changed the record. Reload before retrying.
 
+Use `GET /activity?importId={importId}` to review the transactions last added or changed by an applied file on the current activity source. With no start date, the report includes the file's current revisions across all dates. A duplicate leaves the original revision and its review status intact. A later changed statement entry reopens review. Other personal edits remain attached.
+
+Use `POST /transactions/batch` with the selected IDs, their current `reviewKey` values and only the fields to change. The API checks every entry before committing the request. A stale or inaccessible target prevents any change in that request. A client that sends several requests should track each confirmed group separately.
+
+For `PUT /transactions/{entryId}/splits`, send the current `reviewKey` and at least two parts. Use positive amounts that add to the magnitude of the signed entry. For example, a $30 purchase can have $20 of Books and $10 of Supplies. Ignoring Supplies leaves $20 of spending, one transaction and a $30 bank charge. A refund reduces spending. Use an empty parts array to remove a split. If a new statement changes the amount or type, the saved parts remain visible for review and the stale allocation stays out of totals until resolved.
+
 ## Plan spending
 
 Use the planning endpoint to read or replace the budget and category collection for the current workspace, data mode and exact set of views. Personal, Household and their combined view each have their own plan. Changing the order of selected views does not change the plan. Send back the version from the read. An HTTP 409 means you need to review the latest plan before saving.
 
 Each budget uses one supported account currency. Choose a spending target and expected earnings for each date range. Periods can extend into the future but cannot overlap within a budget. A child category draws from its parent's allocation. For example, a $300 Food allocation with $100 for Dining leaves $200 for other Food spending and counts $300 toward the target. Closing locks the period's settings. New statement activity can still change actuals. Deleting the whole budget removes its periods, including closed ones, and leaves the ledger intact.
+
+`GET /budget-history` accepts the same dates, accounts and currency as the activity report. It reads one entry at a time and returns monthly and category totals without sending the transactions to the browser. The UI averages only months with qualifying activity. Review months with missing statements or partial imports before using an estimate.
 
 The labels endpoint lists the categories and tags in use on current transactions and rules in the selected views. Rename or remove unused labels in the plan. Reclassify transactions and update dependent rules before removing an in-use label. The activity endpoint accepts an optional currency for comparisons. It defaults to USD and excludes other currencies without estimating exchange rates.
 
@@ -82,6 +98,8 @@ The recurring endpoint compares the three most recent years of activity from inc
 These are suggestions. Review the amounts, dates and source entries before adding an item to the schedule. Nothing is enrolled automatically. Saving or dismissing a suggestion, marking a bill paid and tracking cancellation or a rate review only update PennyOS. They never contact a provider or change a bank balance.
 
 The schedule endpoint saves recurring items, savings targets and alert settings with the same per-selection isolation and version check as budgets. Savings progress can use a dated bank account balance or an amount entered by the user. No transfers are initiated.
+
+The UI derives alerts from current local records. `GET /alert-state` and `PUT /alert-state` retain the signed-in user's choices for specific occurrences. A blank date dismisses an occurrence. A future date hides it until then. Restore it by removing its key from the versioned collection. A new occurrence can still appear.
 
 ### Personal credit score history
 

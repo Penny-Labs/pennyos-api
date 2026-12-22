@@ -73,6 +73,14 @@ The paths below are relative to `/v1/workspaces/{workspaceId}/finance`. Keep the
 4. Confirm a **preview** by posting to `/imports/{importId}/apply?version=N` with the latest `reviewVersion` as `N`. All revisions and the **applied** status commit together. The processed count moves from zero to the number of accepted rows, including duplicates. There is no asynchronous worker to start.
 5. After a timeout or restart read `/imports/{importId}` or browse `GET /imports`. The list defaults to the 50 newest jobs in the selected views. Use `?limit=10&offset=50` for the next ten. The list accepts 1 to 50 jobs per page. Retry a preview with the same ID. Replaying an applied job returns the recorded outcome. A **stale** preview means another apply or source change affected the decision. Preview the file again and review the changes.
 
+### Save column choices for the next statement
+
+Use `GET /accounts/{accountId}/imports/mappings?sourceId={sourceId}` to list the saved names, keys, mappings and collection version. The list belongs to this account's activity source, data mode, workspace and selection of views. Use the same URL for a POST. Send the current `version`, a `name`, the action `save` or `replace`, and the inspection input under `statement` with the chosen mapping. The server checks the file again. Saving a mapping leaves a temporary upload available for the preview and adds no transactions. With action `remove`, omit `statement`.
+
+Compare the saved `columnKey` with the inspection result before offering reuse. The key includes the header setting and ordered labels, trimmed and compared without case. Without a header, a matching width is only a hint. Check the layout, dates, signs and sample values every time. The mapping excludes example rows and the selected account value from a multi-account file. Select that value again before previewing.
+
+### Page through decisions
+
 The preview, detail and apply responses accept `offset` and `limit` for row decisions. The default and largest page size is 500. Keep reading until the number of reviewed decisions reaches `counts.total`. For example, `GET /imports/{importId}?offset=500&limit=20` returns the next 20 decisions. The detail endpoint lists errors first. Preview creation and apply return file order. Pagination never changes the rows processed by an apply.
 
 ### Review and discard a preview
