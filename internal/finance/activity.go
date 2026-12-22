@@ -402,11 +402,17 @@ func correctTransaction(s *scope, r *http.Request) (any, error) {
 		Reset      bool                    `json:"reset"`
 		Correction *classification         `json:"correction"`
 		Previous   *reviewedClassification `json:"previous"`
+		ReviewKey  string                  `json:"reviewKey"`
+		Reviewed   *bool                   `json:"reviewed"`
 	}](r)
 	if err != nil || input.Reset == (input.Correction != nil) {
 		return nil, invalid("invalid_classification")
 	}
-	if input.Previous != nil && *input.Previous != (reviewedClassification{e.Entry.classification, e.Revision, e.Corrected}) {
+	if input.Reviewed != nil && input.ReviewKey == "" {
+		return nil, invalid("invalid_request")
+	}
+	if (input.ReviewKey != "" && input.ReviewKey != e.ReviewKey) ||
+		(input.Previous != nil && *input.Previous != (reviewedClassification{e.Entry.classification, e.Revision, e.Corrected})) {
 		return nil, &problem{http.StatusConflict, "transaction_changed"}
 	}
 	if e.Split != nil {
@@ -415,10 +421,19 @@ func correctTransaction(s *scope, r *http.Request) (any, error) {
 	if c := input.Correction; c != nil && (c.normalize() != "" || e.Entry.Basis != nil && c.Kind != "sale") {
 		return nil, invalid("invalid_classification")
 	}
+	// A combined save must protect the annotations as well as the classification.
+	// Ordinary classification edits leave the detail version alone.
+	var details *transactionDetails
+	if input.Reviewed != nil {
+		details = &e.Details
+		details.Reviewed = *input.Reviewed
+	}
 	_, err = s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET correction=$1,
+		details=COALESCE($4::jsonb,details),
+		detail_version=detail_version+($4::jsonb IS NOT NULL)::int,
 		rule_result=CASE WHEN $1::jsonb IS NOT NULL AND rule_result ? 'tags' THEN rule_result END
         WHERE workspace_id=$2::uuid AND id=$3::uuid`,
-		input.Correction, s.workspace, e.ID)
+		input.Correction, s.workspace, e.ID, details)
 	if err != nil {
 		return nil, err
 	}

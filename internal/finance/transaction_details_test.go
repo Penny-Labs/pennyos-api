@@ -82,3 +82,43 @@ func TestIgnoredAndPendingTransactions(t *testing.T) {
 		t.Fatalf("review flags changed totals %+v", r)
 	}
 }
+func TestSaveCorrectionAndReviewTogether(t *testing.T) {
+	f := newFixture(t)
+	bank := f.open("bank", "200")
+	f.importRows(bank, "one,2026-04-03,Grocer,-23.50,USD,expense,Food,,")
+	original := f.entries(bank)[0]
+	path := "transactions/" + original.ID
+	body := object{"reviewed": true, "correction": classification{Kind: "expense", Category: "Groceries", Reference: "weekly"}}
+	f.request("PUT", path+"/classification", body, 400)
+	body["reviewKey"] = original.ReviewKey
+	edited := decode[transaction](t, f.request("PUT", path+"/details", object{
+		"revision": 1, "detailVersion": 0, "details": object{"notes": "Keep this", "tags": []string{"Family"}},
+	}, 200))
+	f.request("PUT", path+"/classification", body, 409)
+	if e := f.entries(bank)[0]; e.Corrected || e.Details.Reviewed || e.ReviewKey != edited.ReviewKey {
+		t.Fatal("a stale correction modified the transaction")
+	}
+	body["reviewKey"] = edited.ReviewKey
+	saved := decode[transaction](t, f.request("PUT", path+"/classification", body, 200))
+	if !saved.Details.Reviewed || saved.Entry.Category != "Groceries" || saved.Entry.Reference != "weekly" ||
+		saved.DetailVersion != 2 || saved.Details.Notes != "Keep this" || len(saved.Details.Tags) != 1 {
+		t.Fatalf("combined edit lost data %+v", saved)
+	}
+	f.request("PUT", path+"/classification", body, 409)
+	reset := decode[transaction](t, f.request("PUT", path+"/classification", object{"reset": true}, 200))
+	if !reset.Details.Reviewed || reset.DetailVersion != 2 || reset.Entry.Category != "Food" {
+		t.Fatal("a classification-only change touched review details")
+	}
+	body["reviewKey"] = reset.ReviewKey
+	body["reviewed"] = false
+	body["correction"] = classification{Kind: "bad"}
+	f.request("PUT", path+"/classification", body, 400)
+	if !f.entries(bank)[0].Details.Reviewed {
+		t.Fatal("an invalid correction changed the review status")
+	}
+	body["correction"] = classification{Kind: "expense", Category: "Fresh"}
+	reopened := decode[transaction](t, f.request("PUT", path+"/classification", body, 200))
+	if reopened.Details.Reviewed || reopened.DetailVersion != 3 || reopened.Entry.Category != "Fresh" {
+		t.Fatal("reopening and correcting an entry must save both changes")
+	}
+}

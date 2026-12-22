@@ -175,6 +175,8 @@ Use `GET /transactions/{entryId}` to inspect the applied source revisions. `PUT 
 
 To avoid overwriting a newer edit, send the last reviewed values in `previous` with either a correction or a reset. Copy `revision` and `corrected` from the transaction and the other three fields from its effective `entry`. A changed revision or classification returns HTTP 409 with `transaction_changed`. Review the current transaction before retrying.
 
+To save a classification and mark it reviewed together, include `"reviewed": true` and the transaction's current `reviewKey` in the same request. Use `false` to return it to review. If another edit changes the key, neither change is saved. Omit `reviewed` to leave the review status and detail version alone.
+
 ```json
 {
   "previous": { "revision": 1, "corrected": false, "kind": "expense", "category": "Other", "reference": "" },

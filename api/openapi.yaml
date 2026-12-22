@@ -1183,7 +1183,7 @@ paths:
     put:
       operationId: correctTransaction
       summary: Save or explicitly reset a classification override
-      description: Include previous to reject a stale source revision or changed classification with HTTP 409.
+      description: Include previous to reject a stale source revision or changed classification with HTTP 409. Send reviewed with the transaction's reviewKey to change its review status in the same write. A stale key rejects both changes.
       security: [{ session: [] }]
       requestBody:
         required: true
@@ -1193,7 +1193,11 @@ paths:
               allOf:
                 - $ref: "#/components/schemas/ClassificationInput"
                 - type: object
+                  dependentRequired:
+                    reviewed: [reviewKey]
                   properties:
+                    reviewKey: { type: string, pattern: '^[0-9a-f]{32}$' }
+                    reviewed: { type: boolean }
                     previous:
                       allOf:
                         - $ref: "#/components/schemas/Classification"
@@ -2532,7 +2536,7 @@ components:
       type: object
       required: [id, accountId, sourceId, revision, entry, observedAt, corrected, detailVersion, details, reviewKey]
       properties:
-        reviewKey: { type: string, pattern: '^[0-9a-f]{32}$', description: Opaque concurrency key for batch edits. }
+        reviewKey: { type: string, pattern: '^[0-9a-f]{32}$', description: Opaque concurrency key for edits to this transaction. }
         recurringMatch: { type: string, description: Merchant matching key on eligible transaction details. Use with the same account and direction when creating a schedule. }
         split: { $ref: "#/components/schemas/SplitPlan" }
         detailVersion: { type: integer, minimum: 0 }
