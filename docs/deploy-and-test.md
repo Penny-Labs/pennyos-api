@@ -52,9 +52,9 @@ kubectl -n pennyos-review create secret generic pennyos-migrator \
 
 ## Migrate, install and verify
 
-Before upgrading a database you plan to keep, take a backup and rehearse the restore below. Stop writes during an incompatible change. Run the [migration Job](../chart/README.md#configure-postgresql-and-install) with its image set to `ghcr.io/penny-labs/pennyos-api@` followed by the chosen API digest. Wait for completion. The Job gets the owner URL. The running API only needs the restricted URL and the key. The migration ledger in `public.pennyos_schema_migrations` should show version 15 and `dirty = false` for this checkpoint.
+Before upgrading a database you plan to keep, take a backup and rehearse the restore below. Stop writes during an incompatible change. Run the [migration Job](../chart/README.md#configure-postgresql-and-install) with its image set to `ghcr.io/penny-labs/pennyos-api@` followed by the chosen API digest. Wait for completion. The Job gets the owner URL. The running API only needs the restricted URL and the key. The migration ledger in `public.pennyos_schema_migrations` should show version 16 and `dirty = false` for this checkpoint.
 
-Schema 15 stores splits on the original transaction. Roll out the matching API first, then the UI, before splitting a purchase. Older versions cannot report individual category amounts or exclude a portion marked ignored.
+Schema 15 stores splits on the original transaction. Schema 16 keeps removed manual entries available for restoration. Roll out the matching API first, then the UI. An older API could include removed purchases or ignored amounts in reports. Before rolling back, restore a compatible backup or keep all writes and reads stopped until the matching API is available.
 
 Schema 14 keeps the sign-in cookie choice when a user verifies their identity again or changes their password or authenticator. Existing sessions retain their previous expiration. Update the API before the UI so both password and passkey sign-ins accept this option. The server still enforces a 12-hour session lifetime.
 
