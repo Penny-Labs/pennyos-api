@@ -77,16 +77,24 @@ type activityReport struct {
 	GrossDebt  *string             `json:"grossDebt"`
 }
 
-func getActivity(s *scope, _ *http.Request) (any, error) {
+func (s *scope) cashPeriod() (selection, error) {
 	p, err := s.selectPeriod()
 	if err != nil {
-		return nil, err
+		return p, err
 	}
 	if currency, ok := s.query["currency"]; ok {
 		if len(currency) != 1 || !supportedCurrency(currency[0]) {
-			return nil, invalid("unsupported_currency")
+			return p, invalid("unsupported_currency")
 		}
 		p.Currency = currency[0]
+	}
+	return p, nil
+}
+
+func getActivity(s *scope, _ *http.Request) (any, error) {
+	p, err := s.cashPeriod()
+	if err != nil {
+		return nil, err
 	}
 	if ids, ok := s.query["importId"]; ok {
 		if len(ids) != 1 || ids[0] == "" {
@@ -149,18 +157,15 @@ func summarizeActivity(p selection, entries []transaction) activityReport {
 		if e.Split == nil && !e.Details.Ignored && !e.Details.Pending && (e.Entry.Kind == "loan_payment" || e.Entry.Kind == "card_payment") {
 			payments[e.AccountID] = append(payments[e.AccountID], e.ID)
 		}
-		rec := flowRecord{transaction: e, Treatment: src.Omitted}
-		switch {
-		case src.Omitted != "":
-		case e.Details.Ignored || e.Split.allIgnored():
-			rec.Treatment = "ignored"
+		rec := e.flow(src.Omitted)
+		switch rec.Treatment {
+		case "excluded", "unsupported_fx":
+		case "ignored":
 			r.Totals.Ignored++
-		case e.Details.Pending:
-			rec.Treatment = "pending"
+		case "pending":
 			r.Totals.Pending++
 		default:
 			r.Totals.Records++
-			rec.classify()
 			if rec.Treatment == "movement" {
 				rec.Match = "unmatched"
 				if key := e.Entry.Reference; key != "" {
@@ -177,6 +182,30 @@ func summarizeActivity(p selection, entries []transaction) activityReport {
 	r.summarizeCoverage()
 	r.summarizeDebts(p, payments)
 	return r
+}
+
+func (e transaction) flow(omission string) flowRecord {
+	r := flowRecord{transaction: e, Treatment: omission}
+	switch {
+	case omission != "":
+	case e.Details.Ignored || e.Split.allIgnored():
+		r.Treatment = "ignored"
+	case e.Details.Pending:
+		r.Treatment = "pending"
+	default:
+		r.classify()
+	}
+	return r
+}
+
+func (r flowRecord) addCategories(amount decimal.Decimal, add func(string, decimal.Decimal)) {
+	if r.Split == nil {
+		add(r.Entry.Category, amount)
+		return
+	}
+	for category, n := range r.Split.contributions() {
+		add(category, n)
+	}
 }
 
 // Classification, not the sign alone, determines income and spending.
@@ -281,18 +310,11 @@ func (r *activityReport) summarizeCategories() {
 			} else {
 				totals.SpendingCount++
 			}
-			add := func(name string, n decimal.Decimal) {
+			line.addCategories(amount, func(name string, n decimal.Decimal) {
 				key := group{line.Treatment, name}
 				categories[key] = categories[key].Add(n)
 				counts[key]++
-			}
-			if line.Split == nil {
-				add(line.Entry.Category, amount)
-			} else {
-				for name, n := range line.Split.contributions() {
-					add(name, n)
-				}
-			}
+			})
 		case "proceeds":
 			if line.Gain == nil {
 				totals.UnknownBasis++

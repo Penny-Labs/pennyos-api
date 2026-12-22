@@ -1547,6 +1547,30 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Business" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/budget-history:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: getBudgetHistory
+      summary: Summarize recorded income and spending by month and spending category
+      description: Returns included activity accounts in one currency. Months without classified income or spending are absent. No plan changes are saved.
+      security: [{ session: [] }]
+      parameters:
+        - name: currency
+          in: query
+          schema: { type: string, enum: [USD, CAD, GBP, AUD, EUR, CHF], default: USD }
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/Through"
+        - $ref: "#/components/parameters/Accounts"
+      responses:
+        "200":
+          description: Observed totals for budget setup
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BudgetHistory" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/planning:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -1959,6 +1983,26 @@ components:
         mode: { type: string, enum: [actual, fixture] }
         views: { type: array, items: { type: string } }
         accountIds: { type: array, items: { type: string, format: uuid } }
+    BudgetHistory:
+      type: object
+      required: [period, months, categories, income, spending, uncertain, ignored, pending]
+      properties:
+        period: { $ref: "#/components/schemas/ReportPeriod" }
+        income: { type: string }
+        spending: { type: string }
+        uncertain: { type: integer, minimum: 0 }
+        pending: { type: integer, minimum: 0 }
+        ignored: { type: integer, minimum: 0 }
+        categories: { type: array, items: { $ref: "#/components/schemas/CategoryTotal" } }
+        months:
+          type: array
+          items:
+            type: object
+            required: [month, income, spending]
+            properties:
+              month: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' }
+              income: { type: string }
+              spending: { type: string }
     FlowTotals:
       type: object
       required: [income, spending, net, proceeds, knownGain, distributions, unknownBasis, records, incomeCount, spendingCount, uncertain, unmatched, noActivity, stale, excluded, unsupportedFx, latest]
