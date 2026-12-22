@@ -10,14 +10,14 @@ import (
 )
 
 type importRow struct {
-	Position      *int            `json:"position,omitempty"`
-	Line          int             `json:"line"`
-	Original      sourceEntry     `json:"original"`
-	Entry         entryData       `json:"entry"`
-	Action        string          `json:"action"`
-	Error         string          `json:"error,omitempty"`
-	Preserved     bool            `json:"preserved"`
-	ManualTags    bool            `json:"manualTags,omitempty"`
+	Position  *int        `json:"position,omitempty"`
+	Line      int         `json:"line"`
+	Original  sourceEntry `json:"original"`
+	Entry     entryData   `json:"entry"`
+	Action    string      `json:"action"`
+	Error     string      `json:"error,omitempty"`
+	Preserved bool        `json:"preserved"`
+	ruleOverrides
 	Previous      int             `json:"previousRevision"`
 	Rule          *ruleResult     `json:"rule,omitempty"`
 	Correction    *classification `json:"correction,omitempty"`
@@ -94,7 +94,8 @@ func (s *scope) plan(accountID, src string, rows []importRow) error {
 	// Look up each current revision by its full key. An unconstrained join
 	// can scan a freshly imported account once per batch before PostgreSQL
 	// has statistics for it.
-	existing, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.revision,t.correction IS NOT NULL OR t.split_plan IS NOT NULL,r.data,t.details ? 'tags',t.removed_at IS NOT NULL
+	existing, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.revision,t.correction IS NOT NULL OR t.split_plan IS NOT NULL,r.data,
+        t.details ? 'tags',t.details ? 'description',t.details ? 'ignored',t.removed_at IS NOT NULL
         FROM pennyos.activity t
         CROSS JOIN LATERAL (
             SELECT data FROM pennyos.activity_revisions
@@ -111,8 +112,9 @@ func (s *scope) plan(accountID, src string, rows []importRow) error {
 		var version int
 		var corrected bool
 		var data entryData
-		var manualTags, removed bool
-		if err := existing.Scan(&id, &version, &corrected, &data, &manualTags, &removed); err != nil {
+		var manual ruleOverrides
+		var removed bool
+		if err := existing.Scan(&id, &version, &corrected, &data, &manual.ManualTags, &manual.ManualName, &manual.ManualIgnore, &removed); err != nil {
 			return err
 		}
 		row := &rows[index[id]]
@@ -123,7 +125,7 @@ func (s *scope) plan(accountID, src string, rows []importRow) error {
 		}
 		row.Previous = version
 		row.Preserved = corrected
-		row.ManualTags = manualTags
+		row.ruleOverrides = manual
 		row.Action = "update"
 		if reflect.DeepEqual(row.Entry, data) {
 			row.Action = "duplicate"

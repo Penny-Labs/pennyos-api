@@ -18,7 +18,10 @@ type ruleExample struct {
 	After       classification `json:"after"`
 	BeforeTags  []string       `json:"beforeTags,omitempty"`
 	AfterTags   []string       `json:"afterTags,omitempty"`
-	ManualTags  bool           `json:"manualTags,omitempty"`
+	ruleOverrides
+	PreviousName string `json:"previousName,omitempty"`
+	Rename       string `json:"rename,omitempty"`
+	Ignore       bool   `json:"ignore,omitempty"`
 }
 
 type ruleReview struct {
@@ -71,49 +74,79 @@ func (s *scope) reviewRule(a *account, rule transactionRule, importID, token str
 	return review, nil
 }
 
-func (r *ruleReview) consider(id string, e entryData, source string, prev *ruleResult, protected, manualTags bool) *ruleResult {
+// Applying one rule to earlier entries changes just its actions. Preserve
+// earlier outcomes and their attribution for fields left alone.
+func (next *ruleResult) keepOtherActions(prev *ruleResult) {
+	kept := false
+	if next.Kind == "" && prev.Kind != "" {
+		next.Kind, kept = prev.Kind, true
+	}
+	if next.Category == "" && prev.Category != "" {
+		next.Category, kept = prev.Category, true
+	}
+	if next.Rename == "" && prev.Rename != "" {
+		next.Rename, kept = prev.Rename, true
+	}
+	if !next.Ignore && prev.Ignore {
+		next.Ignore, kept = true, true
+	}
+	if len(next.Tags) == 0 && len(prev.Tags) > 0 {
+		next.Tags, kept = prev.Tags, true
+	}
+	if kept {
+		for _, credit := range append([]ruleCredit{{prev.ID, prev.Name}}, prev.Additional...) {
+			if credit.ID != next.ID {
+				next.Additional = append(next.Additional, credit)
+			}
+		}
+	}
+}
+
+func (r *ruleReview) consider(id string, e entryData, source string, prev *ruleResult, protected bool, manual ruleOverrides) *ruleResult {
 	if !r.rule.Definition.matches(e, source) {
 		return nil
 	}
 	r.Matched++
-	_ = r.digest.Encode([]any{id, e, prev, protected, manualTags})
+	_ = r.digest.Encode([]any{id, e, prev, protected, manual})
 	next := r.rule.result()
-	if protected || r.rule.Definition.conflicts(e) || manualTags && next.Kind == "" && next.Category == "" {
+	if manual.ManualTags {
+		next.Tags = nil
+	}
+	if manual.ManualName {
+		next.Rename = ""
+	}
+	if manual.ManualIgnore {
+		next.Ignore = false
+	}
+	if protected || r.rule.Definition.conflicts(e) || (next.Kind == "" && next.Category == "" && len(next.Tags) == 0 && next.Rename == "" && !next.Ignore) {
 		r.Protected++
 		return nil
 	}
-	// A test applies just the requested actions. A tag-only change must
-	// never erase an earlier rule's classification, or vice versa.
 	var tags []string
-	if manualTags {
-		next.Tags = nil
-	}
+	oldName := e.Description
 	if prev != nil {
+		next.keepOtherActions(prev)
 		tags = prev.Tags
-		if (next.Kind == "" && prev.Kind != "") || (next.Category == "" && prev.Category != "") || (len(next.Tags) == 0 && len(tags) > 0) {
-			for _, credit := range append([]ruleCredit{{prev.ID, prev.Name}}, prev.Additional...) {
-				if credit.ID != next.ID {
-					next.Additional = append(next.Additional, credit)
-				}
-			}
-		}
-		if next.Kind == "" {
-			next.Kind = prev.Kind
-		}
-		if next.Category == "" {
-			next.Category = prev.Category
-		}
-		if len(next.Tags) == 0 {
-			next.Tags = tags
+		if prev.Rename != "" {
+			oldName = prev.Rename
 		}
 	}
 	before, after := e.classified(prev, nil), e.classified(next, nil)
-	if before == after && (manualTags || slices.Equal(tags, next.Tags)) {
+	rename := next.Rename != "" && next.Rename != oldName
+	ignore := next.Ignore && (prev == nil || !prev.Ignore)
+	if before == after && slices.Equal(tags, next.Tags) && !rename && !ignore {
 		return nil
 	}
 	r.Changes++
 	if len(r.Examples) < 5 {
-		r.Examples = append(r.Examples, ruleExample{e.Date, e.Description, e.Amount, before, after, tags, next.Tags, manualTags})
+		example := ruleExample{
+			Date: e.Date, Description: e.Description, Amount: e.Amount, Before: before, After: after,
+			BeforeTags: tags, AfterTags: next.Tags, ruleOverrides: manual, Ignore: ignore,
+		}
+		if rename {
+			example.PreviousName, example.Rename = oldName, next.Rename
+		}
+		r.Examples = append(r.Examples, example)
 	}
 	if !r.apply {
 		return nil
@@ -130,7 +163,7 @@ func (s *scope) reviewDraft(job importJob, review *ruleReview) error {
 		changed := false
 		for i := range rows {
 			row := &rows[i]
-			if next := review.consider(row.Entry.ExternalID, row.Entry, "import", row.Rule, !row.editable() || row.Correction != nil, row.ManualTags); next != nil {
+			if next := review.consider(row.Entry.ExternalID, row.Entry, "import", row.Rule, !row.editable() || row.Correction != nil, row.ruleOverrides); next != nil {
 				row.Rule = next
 				changed = true
 			}
@@ -151,7 +184,8 @@ func (s *scope) reviewDraft(job importJob, review *ruleReview) error {
 // scan without loading the account history into memory or skipping rows.
 func (s *scope) reviewActivity(accountID, sourceID, importID string, review *ruleReview) error {
 	_, err := s.tx.Exec(s.ctx, `DECLARE rule_entries NO SCROLL CURSOR FOR
-		SELECT t.id::text,r.data,t.correction IS NOT NULL OR t.split_plan IS NOT NULL,t.rule_result,r.import_id IS NOT NULL,t.details ? 'tags'
+		SELECT t.id::text,r.data,t.correction IS NOT NULL OR t.split_plan IS NOT NULL,t.rule_result,r.import_id IS NOT NULL,
+			t.details ? 'tags',t.details ? 'description',t.details ? 'ignored'
 		FROM pennyos.activity t JOIN pennyos.activity_revisions r
 		  ON (t.workspace_id,t.id,t.revision)=(r.workspace_id,r.entry_id,r.revision)
 		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid
@@ -196,15 +230,16 @@ func (r *ruleReview) activityMatches(rows pgx.Rows) (map[string]*ruleResult, int
 		var id string
 		var e entryData
 		var rule *ruleResult
-		var imported, manualTags, protected bool
-		if err := rows.Scan(&id, &e, &protected, &rule, &imported, &manualTags); err != nil {
+		var imported, protected bool
+		var manual ruleOverrides
+		if err := rows.Scan(&id, &e, &protected, &rule, &imported, &manual.ManualTags, &manual.ManualName, &manual.ManualIgnore); err != nil {
 			return nil, 0, err
 		}
 		source := "manual"
 		if imported {
 			source = "import"
 		}
-		if next := r.consider(id, e, source, rule, protected, manualTags); next != nil {
+		if next := r.consider(id, e, source, rule, protected, manual); next != nil {
 			updates[id] = next
 		}
 		count++

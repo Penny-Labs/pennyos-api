@@ -2369,7 +2369,9 @@ components:
         minimum: { $ref: "#/components/schemas/Cash" }
         maximum: { $ref: "#/components/schemas/Cash" }
         kind: { type: string, description: Classification kind or empty to keep the source kind }
-        category: { type: string, maxLength: 80, description: "Leave blank to keep the existing category. Set at least one of kind, category or tags." }
+        category: { type: string, maxLength: 80, description: "Leave blank to keep the existing category. Set a classification, category, display name, ignore action or tags." }
+        rename: { type: string, maxLength: 240, description: Replace the display name while retaining the source description for matching. }
+        ignore: { type: boolean, description: Exclude matches from cash flow and budgets unless a personal choice overrides this rule. }
         tags: { type: array, items: { type: string, maxLength: 80 }, uniqueItems: true }
     RuleRequest:
       type: object
@@ -2398,6 +2400,8 @@ components:
         kind: { type: string }
         category: { type: string }
         tags: { type: array, items: { type: string } }
+        rename: { type: string }
+        ignore: { type: boolean }
         additional:
           type: array
           items:
@@ -2429,6 +2433,11 @@ components:
               beforeTags: { type: array, items: { type: string } }
               afterTags: { type: array, items: { type: string } }
               manualTags: { type: boolean }
+              manualName: { type: boolean }
+              manualIgnore: { type: boolean }
+              previousName: { type: string }
+              rename: { type: string }
+              ignore: { type: boolean }
     PreviewEdit:
       allOf:
         - $ref: "#/components/schemas/ClassificationInput"
@@ -2674,7 +2683,7 @@ components:
         notes: { type: string, maxLength: 2000 }
         tags: { type: array, items: { type: string, maxLength: 80 }, uniqueItems: true, description: Omit to use rule tags. An empty array clears all tags explicitly. }
         pending: { type: boolean }
-        ignored: { type: boolean }
+        ignored: { type: boolean, description: Omit to follow the rule. False explicitly includes an otherwise ignored match. }
         taxDeductible: { type: boolean }
         reviewed: { type: boolean, description: Checked against the current source revision. A new revision clears this flag. Duplicate imports keep it. }
     Transaction:
@@ -2688,6 +2697,7 @@ components:
         details: { $ref: "#/components/schemas/TransactionDetails" }
         sourceValues:
           type: object
+          description: Original values when a rule or personal edit has changed the displayed name, date or amount.
           required: [description, date, amount]
           properties:
             description: { type: string }
@@ -2858,6 +2868,8 @@ components:
               error: { type: string }
               preserved: { type: boolean }
               manualTags: { type: boolean, description: Existing personal tags have priority over rule suggestions. }
+              manualName: { type: boolean, description: A personal display name overrides any suggested name. }
+              manualIgnore: { type: boolean, description: A personal reporting choice overrides the rule. }
               previousRevision: { type: integer }
               correction: { $ref: "#/components/schemas/Classification" }
               rule: { $ref: "#/components/schemas/RuleResult" }

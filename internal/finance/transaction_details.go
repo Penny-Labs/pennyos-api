@@ -25,13 +25,25 @@ type transactionAnnotations struct {
 	// An explicit empty list clears suggested tags. Omission follows the rule.
 	Tags          []string `json:"tags,omitzero"`
 	Pending       bool     `json:"pending,omitempty"`
-	Ignored       bool     `json:"ignored,omitempty"`
+	Ignored       *bool    `json:"ignored,omitempty"`
 	TaxDeductible bool     `json:"taxDeductible,omitempty"`
 	Reviewed      bool     `json:"reviewed,omitempty"`
 }
 
+// An explicit false means the user chose to count this transaction even
+// when its rule would exclude it.
+func (e transaction) ignored() bool {
+	if e.Details.Ignored != nil {
+		return *e.Details.Ignored
+	}
+	return e.Rule != nil && e.Rule.Ignore
+}
+
 func (e *transaction) applyDetails() {
 	d := e.Details
+	if d.Description == "" && e.Rule != nil {
+		d.Description = e.Rule.Rename
+	}
 	if d.editableFields == (editableFields{}) {
 		return
 	}

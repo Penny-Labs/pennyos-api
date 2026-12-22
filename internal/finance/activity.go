@@ -445,7 +445,7 @@ func correctTransaction(s *scope, r *http.Request) (any, error) {
 	_, err = s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET correction=$1,
 		details=COALESCE($4::jsonb,details),
 		detail_version=detail_version+($4::jsonb IS NOT NULL)::int,
-		rule_result=CASE WHEN $1::jsonb IS NOT NULL AND rule_result ? 'tags' THEN rule_result END
+		rule_result=CASE WHEN $1::jsonb IS NOT NULL AND rule_result ?| ARRAY['tags','rename','ignore'] THEN rule_result END
         WHERE workspace_id=$2::uuid AND id=$3::uuid`,
 		input.Correction, s.workspace, e.ID, details)
 	if err != nil {

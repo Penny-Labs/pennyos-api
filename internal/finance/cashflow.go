@@ -154,7 +154,7 @@ func summarizeActivity(p selection, entries []transaction) activityReport {
 			src.First = e.Entry.Date
 		}
 		src.Latest = max(src.Latest, e.Entry.Date)
-		if e.Split == nil && !e.Details.Ignored && !e.Details.Pending && (e.Entry.Kind == "loan_payment" || e.Entry.Kind == "card_payment") {
+		if e.Split == nil && !e.ignored() && !e.Details.Pending && (e.Entry.Kind == "loan_payment" || e.Entry.Kind == "card_payment") {
 			payments[e.AccountID] = append(payments[e.AccountID], e.ID)
 		}
 		rec := e.flow(src.Omitted)
@@ -188,7 +188,7 @@ func (e transaction) flow(omission string) flowRecord {
 	r := flowRecord{transaction: e, Treatment: omission}
 	switch {
 	case omission != "":
-	case e.Details.Ignored || e.Split.allIgnored():
+	case e.ignored() || e.Split.allIgnored():
 		r.Treatment = "ignored"
 	case e.Details.Pending:
 		r.Treatment = "pending"

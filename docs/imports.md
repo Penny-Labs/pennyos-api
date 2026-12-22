@@ -105,6 +105,10 @@ Use `DELETE /imports/{importId}?version=N` to discard an invalid, stale or pendi
 
 A rule belongs to one account. Active rules run on new manual entries and statement previews according to their source setting. Lower priority numbers run first, followed by older rules on ties. The first applicable match normally stops processing. Set `continue` to true to let subsequent rules fill unset fields and add distinct tags. Rules always match the source values. Description matching ignores case unless `caseSensitive` is true. Amount limits include the endpoints and use the absolute amount in account currency.
 
+A rule can classify, categorize, set tags, rename a merchant or ignore matches in reports. For example, `"rename": "Art school"` supplies a display name while leaving the original reference available for matching and review. `"ignore": true` keeps transactions visible and removes them from budgets and cash flow. Balance checks still count posted entries by default. Transfers should use the transfer classification so they can be matched.
+
+An entry’s personal display name, tags and reporting choice take precedence over the corresponding rule fields. To include a purchase that a rule ignores, set `details.ignored` to `false`. Omit the field to follow the rule again. The effective display name appears in `entry.description`. Read the original from `sourceValues.description` when present. The effective reporting choice is `details.ignored` if present, then `rule.ignore`, then false.
+
 Use `match: "group"` with an empty pattern to combine conditions. Each group joins its terms with `all` or `any`. For example, this group matches purchases of at least 15 at merchants containing Market or Bakery.
 
 ```json

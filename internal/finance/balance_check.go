@@ -77,7 +77,7 @@ func getBalanceCheck(s *scope, r *http.Request) (any, error) {
 			out.Pending++
 			continue
 		}
-		if e.Details.Ignored || e.Split.allIgnored() {
+		if e.ignored() || e.Split.allIgnored() {
 			out.Ignored++
 			if omit == "true" {
 				continue

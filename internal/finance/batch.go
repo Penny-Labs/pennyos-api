@@ -123,7 +123,7 @@ func (b batchChanges) apply(e transaction) (batchUpdate, error) {
 			d.Pending = *b.Pending
 		}
 		if b.Ignored != nil {
-			d.Ignored = *b.Ignored
+			d.Ignored = b.Ignored
 		}
 		if b.TaxDeductible != nil {
 			d.TaxDeductible = *b.TaxDeductible
@@ -196,7 +196,7 @@ func (s *scope) updateBatch(accounts []string, ids []pgtype.UUID, keys map[strin
 	}
 	result, err := s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET
 		correction=COALESCE(u.value->'correction', correction),
-		rule_result=CASE WHEN NOT (u.value ? 'correction') OR rule_result ? 'tags' THEN rule_result END,
+		rule_result=CASE WHEN NOT (u.value ? 'correction') OR rule_result ?| ARRAY['tags','rename','ignore'] THEN rule_result END,
 		details=COALESCE(u.value->'details', details),
 		detail_version=detail_version+(u.value ? 'details')::int
 		FROM jsonb_each($1::jsonb) u WHERE workspace_id=$2::uuid AND id=u.key::uuid`, updates, s.workspace)

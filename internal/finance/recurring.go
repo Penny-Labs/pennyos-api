@@ -41,7 +41,7 @@ type recurringKey struct {
 }
 
 func (e transaction) recurringKey() (recurringKey, bool) {
-	if e.Details.Ignored || e.Details.Pending || e.Entry.Amount == "0.00" || e.Split.allIgnored() || (e.Split != nil && e.Split.NeedsReview) {
+	if e.ignored() || e.Details.Pending || e.Entry.Amount == "0.00" || e.Split.allIgnored() || (e.Split != nil && e.Split.NeedsReview) {
 		return recurringKey{}, false
 	}
 	income := !strings.HasPrefix(e.Entry.Amount, "-")

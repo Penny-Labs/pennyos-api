@@ -10,6 +10,13 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// Each manually chosen field blocks only the matching automatic action.
+type ruleOverrides struct {
+	ManualTags   bool `json:"manualTags,omitempty"`
+	ManualName   bool `json:"manualName,omitempty"`
+	ManualIgnore bool `json:"manualIgnore,omitempty"`
+}
+
 type ruleDefinition struct {
 	Name          string         `json:"name"`
 	Enabled       bool           `json:"enabled"`
@@ -26,6 +33,8 @@ type ruleDefinition struct {
 	Maximum       *string        `json:"maximum"`
 	Kind          string         `json:"kind"`
 	Category      string         `json:"category"`
+	Rename        string         `json:"rename,omitempty"`
+	Ignore        bool           `json:"ignore,omitempty"`
 	Tags          []string       `json:"tags,omitempty"`
 }
 
@@ -44,6 +53,8 @@ type ruleResult struct {
 	Name       string       `json:"name"`
 	Kind       string       `json:"kind"`
 	Category   string       `json:"category"`
+	Rename     string       `json:"rename,omitempty"`
+	Ignore     bool         `json:"ignore,omitempty"`
 	Tags       []string     `json:"tags,omitempty"`
 	Additional []ruleCredit `json:"additional,omitempty"`
 }
@@ -57,6 +68,10 @@ func (d *ruleDefinition) normalize() error {
 	d.Name = strings.TrimSpace(d.Name)
 	d.Pattern = strings.TrimSpace(d.Pattern)
 	d.Category = strings.TrimSpace(d.Category)
+	d.Rename = strings.TrimSpace(d.Rename)
+	if d.Rename != "" && !validText(d.Rename, 240) {
+		return invalid("invalid_rule_name")
+	}
 	if !validText(d.Name, 100) || d.Priority < 1 || d.Priority > 9999 || d.Draft && d.Enabled {
 		return invalid("invalid_rule")
 	}
@@ -84,7 +99,7 @@ func (d *ruleDefinition) normalize() error {
 	if err := normalizeTags(d.Tags); err != nil {
 		return err
 	}
-	if d.Kind == "" && d.Category == "" && len(d.Tags) == 0 {
+	if d.Kind == "" && d.Category == "" && len(d.Tags) == 0 && d.Rename == "" && !d.Ignore {
 		return invalid("missing_rule_action")
 	}
 	action := classification{Kind: d.Kind, Category: d.Category}
@@ -126,7 +141,8 @@ func (d ruleDefinition) matches(entry entryData, source string) bool {
 }
 
 func (r transactionRule) result() *ruleResult {
-	return &ruleResult{ID: r.ID, Name: r.Definition.Name, Kind: r.Definition.Kind, Category: r.Definition.Category, Tags: slices.Clone(r.Definition.Tags)}
+	d := r.Definition
+	return &ruleResult{ID: r.ID, Name: d.Name, Kind: d.Kind, Category: d.Category, Tags: slices.Clone(d.Tags), Rename: d.Rename, Ignore: d.Ignore}
 }
 
 // On a new transaction each field belongs to the earliest rule that sets
@@ -140,6 +156,14 @@ func (r *ruleResult) include(next transactionRule) {
 	}
 	if r.Category == "" && d.Category != "" {
 		r.Category = d.Category
+		contributed = true
+	}
+	if r.Rename == "" && d.Rename != "" {
+		r.Rename = d.Rename
+		contributed = true
+	}
+	if !r.Ignore && d.Ignore {
+		r.Ignore = true
 		contributed = true
 	}
 	for _, tag := range d.Tags {
