@@ -23,6 +23,28 @@ func (f *fixture) importRows(a accountDetail, body string) {
 	}
 }
 
+func TestActivityByImport(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.open("bank", "100"), f.open("bank", "42")
+	const same = "coffee,2026-04-02,Coffee,-2,USD,expense,Food,,"
+	old := f.apply(f.preview(a, same+"\nmeal,2026-04-02,Cafe,-10,USD,expense,Food,,"))
+	next := f.preview(a, same+"\nmeal,2026-04-02,Cafe,-12,USD,expense,Food,,")
+	filter := april + "&importId=" + next.ID
+	f.with(filter).request("GET", "activity", nil, 400)
+	f.apply(next)
+	f.importRows(b, same)
+	f.with(filter+"&accounts="+b.ID).request("GET", "activity", nil, 404)
+	f.with(filter+"&mode=fixture").request("GET", "activity", nil, 404)
+	f.anotherWorkspace().with(filter).request("GET", "activity", nil, 404)
+	f.with(filter+"&importId="+old.ID).request("GET", "activity", nil, 400)
+	before, after := f.with("importId="+old.ID).activity(), f.with(filter).activity()
+	if len(before.Records) != 1 || before.Totals.Spending != "2.00" || len(after.Records) != 1 ||
+		after.Totals.Spending != "12.00" || !slices.Equal(after.Period.AccountIDs, []string{a.ID}) ||
+		after.Period.ImportID != next.ID || after.Records[0].Revision != 2 {
+		t.Fatal("must show only current revisions written by the requested import")
+	}
+}
+
 func (r activityReport) find(t *testing.T, external string) flowRecord {
 	t.Helper()
 	for _, e := range r.Records {

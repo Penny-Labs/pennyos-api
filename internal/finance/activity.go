@@ -132,6 +132,7 @@ const writeEntries = `WITH batch AS (
         SELECT $1::uuid,$2::uuid,$3::uuid,external_id,correction,rule_result FROM batch
     ON CONFLICT (workspace_id,account_id,source_id,external_id)
         DO UPDATE SET revision=activity.revision+1,
+            details=activity.details-'reviewed',
             correction=CASE WHEN activity.split_plan IS NULL THEN COALESCE(activity.correction,excluded.correction) ELSE activity.correction END,
             rule_result=CASE WHEN activity.correction IS NOT NULL OR activity.split_plan IS NOT NULL THEN activity.rule_result ELSE excluded.rule_result END
     RETURNING id,revision,external_id
@@ -152,9 +153,15 @@ func (s *scope) persistRows(a *account, src, job string, rows []importRow) error
 	return nil
 }
 
+type activityFilter struct {
+	limit    *int
+	offset   int
+	importID string
+}
+
 // Restrict the source before pagination. Switching the activity source
 // leaves older revisions intact but must not displace any visible rows.
-func (s *scope) activityFor(accounts []*account, from, through string, limit *int, offset int) ([]transaction, error) {
+func (s *scope) activityFor(accounts []*account, from, through string, filter activityFilter) ([]transaction, error) {
 	ids := []string{}
 	for _, a := range accounts {
 		if a.Capabilities.Activity {
@@ -165,7 +172,7 @@ func (s *scope) activityFor(accounts []*account, from, through string, limit *in
 	if len(ids) == 0 {
 		return entries, nil
 	}
-	rows, err := s.activityRows(ids, from, through, limit, offset)
+	rows, err := s.activityRows(ids, from, through, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -189,10 +196,12 @@ const currentActivity = `SELECT t.id::text,t.account_id::text,t.source_id::text,
             AND r.entry_id=t.id AND r.revision=t.revision
         WHERE t.workspace_id=$1::uuid AND t.account_id::text=ANY($2)`
 
-func (s *scope) activityRows(ids []string, from, through string, limit *int, offset int) (pgx.Rows, error) {
+func (s *scope) activityRows(ids []string, from, through string, filter activityFilter) (pgx.Rows, error) {
 	return s.tx.Query(s.ctx, currentActivity+`
             AND COALESCE((t.details->>'date')::date,r.effective) BETWEEN $3::text::date AND $4::text::date
-        ORDER BY COALESCE((t.details->>'date')::date,r.effective) DESC,r.observed_at DESC,t.id LIMIT $5 OFFSET $6`, s.workspace, ids, from, through, limit, offset)
+            AND ($7::text='' OR r.import_id=NULLIF($7::text,'')::uuid)
+        ORDER BY COALESCE((t.details->>'date')::date,r.effective) DESC,r.observed_at DESC,t.id LIMIT $5 OFFSET $6`,
+		s.workspace, ids, from, through, filter.limit, filter.offset, filter.importID)
 }
 
 // A form opened before a change of authority must not silently post to
@@ -230,7 +239,7 @@ func accountTransactions(s *scope, r *http.Request) (any, error) {
 		}
 		limit = &n
 	}
-	return s.activityFor([]*account{a}, "0001-01-01", s.today, limit, offset)
+	return s.activityFor([]*account{a}, "0001-01-01", s.today, activityFilter{limit: limit, offset: offset})
 }
 
 // Suggest familiar spellings without loading an account's full history.

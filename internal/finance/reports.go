@@ -13,6 +13,7 @@ type period struct {
 	Mode       string   `json:"mode"`
 	Views      []string `json:"views"`
 	AccountIDs []string `json:"accountIds"`
+	ImportID   string   `json:"importId,omitempty"`
 }
 
 type selection struct {

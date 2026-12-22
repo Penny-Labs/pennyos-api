@@ -32,12 +32,17 @@ type batchChanges struct {
 	Pending       *bool    `json:"pending"`
 	Ignored       *bool    `json:"ignored"`
 	TaxDeductible *bool    `json:"taxDeductible"`
+	Reviewed      *bool    `json:"reviewed"`
+}
+
+func (b batchChanges) editsDetails() bool {
+	return b.TagAction != "" || b.Pending != nil || b.Ignored != nil || b.TaxDeductible != nil || b.Reviewed != nil
 }
 
 func (b batchChanges) normalize() error {
 	switch b.TagAction {
 	case "":
-		if b.Tags != nil || (b.Kind == nil && b.Category == nil && b.Pending == nil && b.Ignored == nil && b.TaxDeductible == nil) {
+		if b.Tags != nil || (b.Kind == nil && b.Category == nil && !b.editsDetails()) {
 			return invalid("invalid_request")
 		}
 	case "add", "remove":
@@ -109,8 +114,11 @@ func (b batchChanges) apply(e transaction) (batchUpdate, error) {
 		}
 		change.Correction = &c
 	}
-	if b.TagAction != "" || b.Pending != nil || b.Ignored != nil || b.TaxDeductible != nil {
+	if b.editsDetails() {
 		d := e.Details
+		if b.Reviewed != nil {
+			d.Reviewed = *b.Reviewed
+		}
 		if b.Pending != nil {
 			d.Pending = *b.Pending
 		}

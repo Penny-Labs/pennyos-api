@@ -22,6 +22,7 @@ type flowTotals struct {
 	IncomeCount   int     `json:"incomeCount"`
 	SpendingCount int     `json:"spendingCount"`
 	Uncertain     int     `json:"uncertain"`
+	Unreviewed    int     `json:"unreviewed"`
 	Unmatched     int     `json:"unmatched"`
 	NoActivity    int     `json:"noActivity"`
 	Stale         int     `json:"stale"`
@@ -87,11 +88,35 @@ func getActivity(s *scope, _ *http.Request) (any, error) {
 		}
 		p.Currency = currency[0]
 	}
+	if ids, ok := s.query["importId"]; ok {
+		if len(ids) != 1 || ids[0] == "" {
+			return nil, invalid("invalid_selection")
+		}
+		job, a, err := s.loadImport(ids[0])
+		if err != nil {
+			return nil, err
+		}
+		i := slices.Index(p.AccountIDs, job.AccountID)
+		if i == -1 {
+			return nil, missing
+		}
+		if job.Status != "applied" || a.authority("activity") != job.SourceID {
+			return nil, invalid("invalid_selection")
+		}
+		p.ImportID = job.ID
+		// A statement can span years. Start with all its current revisions
+		// unless the caller explicitly narrowed the dates.
+		if !s.query.Has("from") {
+			p.From = "0001-01-01"
+		}
+		p.accounts = p.accounts[i : i+1]
+		p.AccountIDs = p.AccountIDs[i : i+1]
+	}
 	return s.activityReport(p)
 }
 
 func (s *scope) activityReport(p selection) (activityReport, error) {
-	entries, err := s.activityFor(p.accounts, p.From, p.Through, nil, 0)
+	entries, err := s.activityFor(p.accounts, p.From, p.Through, activityFilter{importID: p.ImportID})
 	if err != nil {
 		return activityReport{}, err
 	}
@@ -112,6 +137,9 @@ func summarizeActivity(p selection, entries []transaction) activityReport {
 	payments := map[string][]string{}
 	refs := map[string][]int{}
 	for i, e := range entries {
+		if !e.Details.Reviewed {
+			r.Totals.Unreviewed++
+		}
 		src := sources[e.AccountID]
 		src.Count++
 		if src.First == "" || e.Entry.Date < src.First {

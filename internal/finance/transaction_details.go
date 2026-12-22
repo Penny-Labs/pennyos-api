@@ -27,6 +27,7 @@ type transactionAnnotations struct {
 	Pending       bool     `json:"pending,omitempty"`
 	Ignored       bool     `json:"ignored,omitempty"`
 	TaxDeductible bool     `json:"taxDeductible,omitempty"`
+	Reviewed      bool     `json:"reviewed,omitempty"`
 }
 
 func (e *transaction) applyDetails() {

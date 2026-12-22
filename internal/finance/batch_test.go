@@ -59,6 +59,34 @@ func TestEditTransactions(t *testing.T) {
 	}
 }
 
+func TestReviewedRevision(t *testing.T) {
+	f := newFixture(t)
+	a := f.open("bank", "100")
+	const daily = "daily,2026-04-03,Market,-4,USD,expense,Food,,"
+	const unchanged = "bus,2026-04-02,Ride,-1,USD,expense,Travel,,"
+	f.importRows(a, daily+"\n"+unchanged)
+	entries := f.entries(a)
+	f.request("POST", editPath, object{"entries": targets(entries...), "changes": object{"reviewed": true, "taxDeductible": true}}, 200)
+	f.importRows(a, daily+"\n"+unchanged)
+	reviewed := f.entries(a)
+	for _, row := range reviewed {
+		if !row.Details.Reviewed || row.Revision != 1 {
+			t.Fatal("a duplicate reopened a checked entry")
+		}
+	}
+	f.importRows(a, "daily,2026-04-03,Market,-6,USD,expense,Food,,\n"+unchanged)
+	f.request("POST", editPath, object{"entries": targets(reviewed...), "changes": object{"reviewed": true}}, 409)
+	report := f.with(april).activity()
+	market, bus := report.find(t, "daily"), report.find(t, "bus")
+	if market.Details.Reviewed || !market.Details.TaxDeductible || !bus.Details.Reviewed || report.Totals.Spending != "7.00" || report.Totals.Unreviewed != 1 {
+		t.Fatal("updated row must reopen independently of other edits and rows")
+	}
+	f.request("POST", editPath, object{"entries": targets(bus.transaction), "changes": object{"reviewed": false}}, 200)
+	if f.with(april).activity().find(t, "bus").Details.Reviewed {
+		t.Fatal("could not reopen a checked entry")
+	}
+}
+
 func TestBatchValidatesBeforeCommit(t *testing.T) {
 	f := newFixture(t)
 	a := f.open("bank", "50")

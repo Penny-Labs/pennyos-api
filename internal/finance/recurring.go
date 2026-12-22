@@ -138,7 +138,7 @@ func recurringSuggestions(s *scope, _ *http.Request) (any, error) {
 		return results, nil
 	}
 	today, _ := time.Parse(time.DateOnly, s.today)
-	rows, err := s.activityRows(ids, today.AddDate(-3, 0, 0).Format(time.DateOnly), s.today, nil, 0)
+	rows, err := s.activityRows(ids, today.AddDate(-3, 0, 0).Format(time.DateOnly), s.today, activityFilter{})
 	if err != nil {
 		return nil, err
 	}

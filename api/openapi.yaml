@@ -1060,6 +1060,7 @@ paths:
                     pending: { type: boolean }
                     ignored: { type: boolean }
                     taxDeductible: { type: boolean }
+                    reviewed: { type: boolean, description: Mark the current source revision reviewed or return it to the review list. }
       responses:
         "200":
           description: All selected transactions were saved.
@@ -1697,6 +1698,10 @@ paths:
       summary: Reconcile dated activity, categories and outstanding debt in the selected views
       security: [{ session: [] }]
       parameters:
+        - name: importId
+          in: query
+          description: Restrict to the account and current revisions written by this applied import. Defaults to all dates through today. Duplicates and later revisions are excluded.
+          schema: { type: string, format: uuid }
         - name: currency
           in: query
           description: Include only this currency in totals, without conversion.
@@ -1914,6 +1919,7 @@ components:
       type: object
       required: [from, through, currency, mode, views, accountIds]
       properties:
+        importId: { type: string, format: uuid }
         from: { type: string, format: date }
         through: { type: string, format: date }
         currency: { type: string, enum: [USD, CAD, GBP, AUD, EUR, CHF] }
@@ -1937,6 +1943,7 @@ components:
         unknownBasis: { type: integer }
         records: { type: integer }
         uncertain: { type: integer }
+        unreviewed: { type: integer, description: All visible transactions awaiting review for this revision regardless of report treatment. }
         unmatched: { type: integer }
         noActivity: { type: integer }
         stale: { type: integer }
@@ -2343,6 +2350,7 @@ components:
         pending: { type: boolean }
         ignored: { type: boolean }
         taxDeductible: { type: boolean }
+        reviewed: { type: boolean, description: Checked against the current source revision. A new revision clears this flag. Duplicate imports keep it. }
     Transaction:
       type: object
       required: [id, accountId, sourceId, revision, entry, observedAt, corrected, detailVersion, details, reviewKey]
