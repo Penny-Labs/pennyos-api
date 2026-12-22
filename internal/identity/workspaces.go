@@ -195,7 +195,7 @@ func (s *Service) logoutAll(w http.ResponseWriter, r *http.Request, p principal)
 		return revokeCredentials(ctx, tx, p.userID)
 	})
 	if err == nil {
-		s.session(w, "")
+		s.session(w, "", false)
 	}
 	return err
 }

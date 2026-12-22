@@ -327,7 +327,7 @@ func (s *Service) startPassword(ctx context.Context, email, password string) (st
 	return token, err
 }
 
-func (s *Service) finishPassword(ctx context.Context, token, code string) (string, error) {
+func (s *Service) finishPassword(ctx context.Context, token, code string, persistent bool) (string, error) {
 	var session string
 	err := s.withFlow(ctx, token, "password", func(tx pgx.Tx, a account, _ []byte) error {
 		if !a.active {
@@ -337,7 +337,7 @@ func (s *Service) finishPassword(ctx context.Context, token, code string) (strin
 			return err
 		}
 		var err error
-		session, err = createSession(ctx, tx, a.id)
+		session, err = createSession(ctx, tx, a.id, persistent)
 		return err
 	})
 	return session, err

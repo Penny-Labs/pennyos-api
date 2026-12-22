@@ -178,6 +178,7 @@ type principal struct {
 	workspaceID string
 	userID      string
 	hash        []byte
+	persistent  bool
 }
 
 func (s *Service) authenticate(ctx context.Context, token string) (principal, error) {
@@ -185,17 +186,17 @@ func (s *Service) authenticate(ctx context.Context, token string) (principal, er
 		return principal{}, errUnauthorized
 	}
 	p := principal{hash: digest(token)}
-	err := s.db.QueryRow(ctx, `SELECT user_id::text FROM pennyos.sessions
+	err := s.db.QueryRow(ctx, `SELECT user_id::text, sessions.persistent FROM pennyos.sessions
 		JOIN pennyos.users ON users.id = sessions.user_id
-		WHERE token_hash = $1 AND expires_at > now() AND active`, p.hash).Scan(&p.userID)
+		WHERE token_hash = $1 AND expires_at > now() AND active`, p.hash).Scan(&p.userID, &p.persistent)
 	return p, deniedIfMissing(err)
 }
 
-func createSession(ctx context.Context, tx pgx.Tx, user string) (string, error) {
+func createSession(ctx context.Context, tx pgx.Tx, user string, persistent bool) (string, error) {
 	token := rand.Text()
-	_, err := tx.Exec(ctx, `INSERT INTO pennyos.sessions(token_hash, user_id, expires_at, fresh_until)
-		VALUES ($1, $2::uuid, now() + $3::bigint * interval '1 second', now() + $4::bigint * interval '1 second')`,
-		digest(token), user, int64(sessionLifetime.Seconds()), int64(freshLifetime.Seconds()))
+	_, err := tx.Exec(ctx, `INSERT INTO pennyos.sessions(token_hash, user_id, expires_at, fresh_until, persistent)
+		VALUES ($1, $2::uuid, now() + $3::bigint * interval '1 second', now() + $4::bigint * interval '1 second', $5)`,
+		digest(token), user, int64(sessionLifetime.Seconds()), int64(freshLifetime.Seconds()), persistent)
 	return token, err
 }
 
@@ -221,7 +222,7 @@ func refreshSession(ctx context.Context, tx pgx.Tx, p principal) (string, error)
 	if result.RowsAffected() != 1 {
 		return "", errUnauthorized
 	}
-	return createSession(ctx, tx, p.userID)
+	return createSession(ctx, tx, p.userID, p.persistent)
 }
 
 func (s *Service) limit(ctx context.Context, namespace, key string, maxAttempts int) error {

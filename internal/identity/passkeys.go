@@ -145,7 +145,7 @@ func (s *Service) beginPasskeyLogin(ctx context.Context) (passkeyOptions, error)
 	return passkeyOptions{Token: token, Options: opts}, err
 }
 
-func (s *Service) finishPasskeyLogin(ctx context.Context, token string, response []byte) (string, error) {
+func (s *Service) finishPasskeyLogin(ctx context.Context, token string, response []byte, persistent bool) (string, error) {
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(response)
 	if err != nil {
 		return "", errInvalid
@@ -187,7 +187,7 @@ func (s *Service) finishPasskeyLogin(ctx context.Context, token string, response
 		if err := storeAssertion(ctx, tx, a.id, cred); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, tx, a.id)
+		session, err = createSession(ctx, tx, a.id, persistent)
 		return err
 	})
 	return session, err

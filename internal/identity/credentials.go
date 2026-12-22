@@ -35,11 +35,11 @@ func (s *Service) passwordChange(w http.ResponseWriter, r *http.Request, p princ
 		if err := revokeCredentials(ctx, tx, p.userID); err != nil {
 			return err
 		}
-		token, err = createSession(ctx, tx, p.userID)
+		token, err = createSession(ctx, tx, p.userID, p.persistent)
 		return err
 	})
 	if err == nil {
-		s.session(w, token)
+		s.session(w, token, p.persistent)
 	}
 	return err
 }
@@ -117,11 +117,11 @@ func (s *Service) mfaFinish(w http.ResponseWriter, r *http.Request, p principal)
 		if err := revokeCredentials(ctx, tx, a.id); err != nil {
 			return err
 		}
-		token, err = createSession(ctx, tx, a.id)
+		token, err = createSession(ctx, tx, a.id, p.persistent)
 		return err
 	})
 	if err == nil {
-		s.session(w, token)
+		s.session(w, token, p.persistent)
 	}
 	return err
 }

@@ -122,7 +122,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CodeInput"
+              $ref: "#/components/schemas/PasswordSignIn"
       responses:
         "204":
           $ref: "#/components/responses/SessionCookie"
@@ -191,7 +191,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PasskeyInput"
+              $ref: "#/components/schemas/PasskeySignIn"
       responses:
         "204":
           $ref: "#/components/responses/SessionCookie"
@@ -2627,6 +2627,26 @@ components:
           type: "string"
         totpUri:
           type: "string"
+    RememberSession:
+      type: boolean
+      default: true
+      description: False requests a browser-session cookie. True persists the cookie for up to 12 hours. Both use the same server expiration and verification requirements.
+    PasswordSignIn:
+      type: object
+      additionalProperties: false
+      required: [token, code]
+      properties:
+        token: { type: string, minLength: 1, writeOnly: true }
+        code: { type: string, pattern: '^[0-9]{6}$', writeOnly: true }
+        remember: { $ref: "#/components/schemas/RememberSession" }
+    PasskeySignIn:
+      type: object
+      additionalProperties: false
+      required: [token, credential]
+      properties:
+        token: { type: string, minLength: 1, writeOnly: true }
+        credential: { type: object, description: The WebAuthn PublicKeyCredential serialized with toJSON(). }
+        remember: { $ref: "#/components/schemas/RememberSession" }
     CodeInput:
       type: "object"
       additionalProperties: false

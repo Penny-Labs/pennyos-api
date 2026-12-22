@@ -56,6 +56,8 @@ Before upgrading a database you plan to keep, take a backup and rehearse the res
 
 Schema 13 adds reversible account archiving. Archived accounts keep their source history, statements, rules and transactions. Earlier binaries would count archived balances as active again. Upgrade the API before using the new account controls.
 
+Schema 14 keeps the sign-in cookie choice when a user verifies their identity again or changes their password or authenticator. Existing sessions retain their previous expiration. Update the API before the UI so both password and passkey sign-ins accept this option. The server still enforces a 12-hour session lifetime.
+
 Schema 12 records the last edit time of new and updated rules. Complete the API rollout before enabling grouped rules in the UI. Earlier binaries cannot interpret those conditions and may match more entries than intended. Keep the newer API when rolling back only the UI.
 
 Schema 11 stores budgets, categories and tags separately for each workspace, data mode and selection of views. No existing transactions change.

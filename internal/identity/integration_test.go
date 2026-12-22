@@ -99,21 +99,30 @@ func TestLocalIdentityAndWorkspaceIsolation(t *testing.T) {
 		post("/auth/setup/finish", codeInput{retry.SetupToken, code}, nil, http.StatusUnauthorized)
 		return secret, codes.RecoveryCodes
 	}
-	signIn := func(email, secret string) *http.Cookie {
+	signInWith := func(email, secret string, remember *bool) *http.Cookie {
 		t.Helper()
 		token := decodeFixture[tokenResult](t, post("/auth/password/start", passwordInput{email, fixturePassword}, nil, http.StatusOK)).Token
 		request(http.MethodGet, "/workspace", nil, nil, http.StatusUnauthorized)
 		now = now.Add(30 * time.Second)
 		code, err := totp.GenerateCode(secret, now)
 		must(t, err)
-		rec := post("/auth/password/finish", codeInput{token, code}, nil, http.StatusNoContent)
+		credentials := map[string]any{"token": token, "code": code}
+		if remember != nil {
+			credentials["remember"] = *remember
+		}
+		rec := post("/auth/password/finish", credentials, nil, http.StatusNoContent)
 		post("/auth/password/finish", codeInput{token, code}, nil, http.StatusUnauthorized)
 		cookies := rec.Result().Cookies()
 		if len(cookies) != 1 || !cookies[0].HttpOnly {
 			t.Fatal("password plus MFA did not establish a protected session cookie")
 		}
+		persistent := remember == nil || *remember
+		if (persistent && cookies[0].MaxAge != int(sessionLifetime.Seconds())) || (!persistent && cookies[0].MaxAge != 0) {
+			t.Fatal("session persistence does not match the login choice")
+		}
 		return cookies[0]
 	}
+	signIn := func(email, secret string) *http.Cookie { return signInWith(email, secret, nil) }
 	newTester := func() (string, []string, *http.Cookie, workspaceContext) {
 		t.Helper()
 		email := "tester-" + rand.Text() + "@example.test"
@@ -281,7 +290,18 @@ func TestLocalIdentityAndWorkspaceIsolation(t *testing.T) {
 		t.Fatal("recovery changed the workspace or its feature settings")
 	}
 
-	secondSession := signIn(aliceEmail, secret)
+	remember := false
+	secondSession := signInWith(aliceEmail, secret, &remember)
+	now = now.Add(30 * time.Second)
+	reauthCode, err := totp.GenerateCode(secret, now)
+	must(t, err)
+	rotation := post("/auth/reauth/password", map[string]string{"password": fixturePassword, "code": reauthCode}, secondSession, http.StatusNoContent).Result().Cookies()
+	if len(rotation) != 1 || !rotation[0].HttpOnly || rotation[0].MaxAge != 0 {
+		t.Fatal("reauthentication made a temporary session persistent")
+	}
+	request(http.MethodGet, "/workspaces", nil, secondSession, http.StatusUnauthorized)
+	secondSession = rotation[0]
+	request(http.MethodGet, "/workspaces", nil, secondSession, http.StatusOK)
 	post("/auth/logout-all", nil, alice, http.StatusNoContent)
 	request(http.MethodGet, "/workspaces", nil, secondSession, http.StatusUnauthorized)
 	request(http.MethodGet, "/workspaces", nil, alice, http.StatusUnauthorized)

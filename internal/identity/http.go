@@ -171,10 +171,12 @@ func (s *Service) signed(run signedEndpoint) http.HandlerFunc {
 	return serveEndpoint(s.protected(run))
 }
 
-func (s *Service) session(w http.ResponseWriter, value string) {
-	maxAge := int(sessionLifetime.Seconds())
+func (s *Service) session(w http.ResponseWriter, value string, persistent bool) {
+	maxAge := 0
 	if value == "" {
 		maxAge = -1
+	} else if persistent {
+		maxAge = int(sessionLifetime.Seconds())
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: value, Path: "/", HttpOnly: true,
@@ -194,6 +196,13 @@ type codeInput struct {
 	Token string `json:"token"`
 	Code  string `json:"code"`
 }
+
+type sessionPreference struct {
+	Remember *bool `json:"remember"`
+}
+
+// Keep the previous behavior for clients that omit this option.
+func (p sessionPreference) persistent() bool { return p.Remember == nil || *p.Remember }
 
 type passwordInput struct {
 	Email    string `json:"email"`
@@ -268,18 +277,21 @@ func (s *Service) passwordStart(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Service) passwordFinish(w http.ResponseWriter, r *http.Request) error {
-	input, err := readJSON[codeInput](w, r)
+	input, err := readJSON[struct {
+		codeInput
+		sessionPreference
+	}](w, r)
 	if err != nil {
 		return err
 	}
 	if err := s.limit(r.Context(), "mfa", input.Token, 6); err != nil {
 		return err
 	}
-	token, err := s.finishPassword(r.Context(), input.Token, input.Code)
+	token, err := s.finishPassword(r.Context(), input.Token, input.Code, input.persistent())
 	if err != nil {
 		return err
 	}
-	s.session(w, token)
+	s.session(w, token, input.persistent())
 	return nil
 }
 
@@ -306,7 +318,7 @@ func (s *Service) recoveryStart(w http.ResponseWriter, r *http.Request) error {
 func (s *Service) logout(w http.ResponseWriter, r *http.Request, p principal) error {
 	_, err := s.db.Exec(r.Context(), `DELETE FROM pennyos.sessions WHERE token_hash = $1`, p.hash)
 	if err == nil {
-		s.session(w, "")
+		s.session(w, "", false)
 	}
 	return err
 }
@@ -339,7 +351,7 @@ func (s *Service) passwordReauth(w http.ResponseWriter, r *http.Request, p princ
 		return err
 	})
 	if err == nil {
-		s.session(w, token)
+		s.session(w, token, p.persistent)
 	}
 	return err
 }
@@ -354,13 +366,16 @@ func (s *Service) passkeyLoginStart(w http.ResponseWriter, r *http.Request) erro
 }
 
 func (s *Service) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) error {
-	input, err := readJSON[credentialInput](w, r)
+	input, err := readJSON[struct {
+		credentialInput
+		sessionPreference
+	}](w, r)
 	if err != nil {
 		return err
 	}
-	token, err := s.finishPasskeyLogin(r.Context(), input.Token, input.Credential)
+	token, err := s.finishPasskeyLogin(r.Context(), input.Token, input.Credential, input.persistent())
 	if err == nil {
-		s.session(w, token)
+		s.session(w, token, input.persistent())
 	}
 	return err
 }
@@ -401,7 +416,7 @@ func (s *Service) passkeyReauthFinish(w http.ResponseWriter, r *http.Request, p 
 	}
 	token, err := s.freshPasskey(r.Context(), p, input.Token, input.Credential)
 	if err == nil {
-		s.session(w, token)
+		s.session(w, token, p.persistent)
 	}
 	return err
 }
