@@ -4,26 +4,26 @@ PennyOS runs with a Go API, PostgreSQL and the [Nuxt UI](https://github.com/Penn
 
 ## Current builds for local testing
 
-Use [API 7325df9](https://github.com/Penny-Labs/pennyos-api/commit/7325df902c4ae90c46665dbe1eb25fb740c5ad71) and [UI ece97ca](https://github.com/Penny-Labs/pennyos-app/commit/ece97ca4ac485806424004c8980cb48c64d563f2) to [distinguish accounts at different banks](https://github.com/Penny-Labs/pennyos-app/blob/main/docs/first-workspace.md#distinguish-accounts-at-different-banks). [Back up your local database and preserve its key](deploy-and-test.md#back-up-the-local-compose-app) before upgrading. For a [private Helm installation](deploy-and-test.md#choose-the-builds-and-browser-address), use the images published by [API CI](https://github.com/Penny-Labs/pennyos-api/actions/runs/50992549262) and [UI CI](https://github.com/Penny-Labs/pennyos-app/actions/runs/50993441766).
+Use [API 7325df9](https://github.com/Penny-Labs/pennyos-api/commit/7325df902c4ae90c46665dbe1eb25fb740c5ad71) and [UI adf46fd](https://github.com/Penny-Labs/pennyos-app/commit/adf46fd442ea4a625b06457894208700c5746451) to [distinguish accounts at different banks](https://github.com/Penny-Labs/pennyos-app/blob/main/docs/first-workspace.md#distinguish-accounts-at-different-banks). [Back up your local database and preserve its key](deploy-and-test.md#back-up-the-local-compose-app) before upgrading. For a [private Helm installation](deploy-and-test.md#choose-the-builds-and-browser-address), use the images published by [API CI](https://github.com/Penny-Labs/pennyos-api/actions/runs/50992549262) and [UI CI](https://github.com/Penny-Labs/pennyos-app/actions/runs/50994696536).
 
 ```sh
 API_DIGEST=sha256:79a191076681afbfb279ad2c28efe644b8e6e3418687e31d3e7726ba4b9243eb
-UI_DIGEST=sha256:d61fee6c9da0fd6ab9593d5be5e41882469095dc8586d6e245e7fa58f64bd9b1
+UI_DIGEST=sha256:d8fc3bbe3be9cb3abdd714a804a312694cc5023c40c97619d2626b60bc6348b9
 ```
 
 ### Upgrading accounts from schema 16
 
 A local Compose installation at API `006d0a0` and UI `a2702c3` had two accounts named “Checking”, an archived card, one rule and an applied statement. After `make app-backup` and `make app-up` with the new builds, the migration ledger showed version 17 with `dirty = false`. All three accounts started with empty institutions. The first account’s sources and valuations were unchanged.
 
-Editing the accounts to assign Wells Fargo and Chase preserved both balances, the import and the rule. Importing the original purchase again counted a duplicate at Wells Fargo and a new purchase at Chase. Only the Wells Fargo purchase received the rule’s category. A stop and restart retained both purchases and bank names.
+Editing the accounts to assign Wells Fargo and Chase preserved both balances, the import and the rule. Importing the original purchase again counted a duplicate at Wells Fargo and a new purchase at Chase. Only the Wells Fargo purchase received the rule’s category. After restarting the app, we opened both purchases. Each showed the correct bank even though the descriptions and amounts matched.
 
 ### Testing the new builds
 
 - The API passed `make integration-check` on PostgreSQL 18.7, `go test -count=1 -race ./...`, `make check`, `make contract-check`, `go mod tidy -diff` and `golangci-lint run ./...`.
-- The UI passed type checking, lint, 31 unit tests and 24 fixture-based browser tests. The production UI passed 53 Chromium scenarios against the local API. The two [bank account scenarios](https://github.com/Penny-Labs/pennyos-app/blob/ece97ca4ac485806424004c8980cb48c64d563f2/tests/institutions.live.ts) also passed in Firefox and WebKit at widths from 320 to 1440 CSS pixels.
+- The UI passed type checking, lint, 31 unit tests and 24 fixture-based browser tests. The production UI passed 53 Chromium scenarios against the local API. The two [bank account scenarios](https://github.com/Penny-Labs/pennyos-app/blob/adf46fd442ea4a625b06457894208700c5746451/tests/institutions.live.ts) and the [manual expense scenario](https://github.com/Penny-Labs/pennyos-app/blob/adf46fd442ea4a625b06457894208700c5746451/tests/manual.live.ts) also passed in Firefox and WebKit at widths from 320 to 1440 CSS pixels.
 - Both Helm charts passed strict linting, rendering and packaging. The installation examples rendered the image digests above. The local Compose test used the published amd64 API, arm64 UI and PostgreSQL 18.7.
 - Importing the same 684 purchases twice left $855 in spending. Restoring a backup into an empty database required a fresh sign-in and retained both institutions, $520 in balances, the purchases and a reviewed category edit. The old session, pending sign-in and unfinished upload were absent.
-- Automated axe-core checks found no WCAG 2.0 or 2.1 A or AA violations in seven account, import, rule and transaction screens at 390 and 1440 CSS pixels. Keyboard focus moved from the account name to the institution. Bank names from **My records** stayed out of the suggestions in **Sample records**. The account list and detail page fit widths from 320 to 1440 pixels with a 120-character name and a 120-character institution.
+- Automated axe-core checks found no WCAG 2.0 or 2.1 A or AA violations in eight account, import, rule and transaction screens at 390 and 1440 CSS pixels. Keyboard focus moved from the account name to the institution. Bank names from **My records** stayed out of the suggestions in **Sample records**. The account list and detail page fit widths from 320 to 1440 pixels with a 120-character name and a 120-character institution.
 
 ## Earlier local checks on schema 16
 
