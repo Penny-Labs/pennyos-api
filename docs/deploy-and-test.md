@@ -24,7 +24,7 @@ To verify a trusted dump, use the [recovery steps](#back-up-and-rehearse-recover
 
 ## Choose the builds and browser address
 
-Keep the [matching API and UI checkouts](verification.md#current-local-checks-on-schema-16) in sibling directories. Run the examples from `pennyos-api`. Both charts accept an image digest. Use the chart directories in the checkouts for this checkpoint. A push to `main` publishes images only. The historical chart versions in the registry refer to earlier software.
+Keep the [matching API and UI checkouts](verification.md#current-builds-for-local-testing) in sibling directories. Run the examples from `pennyos-api`. Both charts accept an image digest. Use the chart directories in the checkouts for this checkpoint. A push to `main` publishes images only. The historical chart versions in the registry refer to earlier software.
 
 | Setting | API | UI |
 | --- | --- | --- |
