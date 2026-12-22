@@ -2,6 +2,31 @@ package finance
 
 import "testing"
 
+func TestManualEntryAnnotations(t *testing.T) {
+	f := newFixture(t)
+	a := f.open("bank", "320")
+	path := "accounts/" + a.ID + "/transactions"
+	input := object{"externalId": "manual", "date": "2026-04-01", "description": "Market", "currency": "USD", "amount": "-30", "kind": "expense", "category": "Groceries"}
+	for _, bad := range []object{{"amount": "-50"}, {"tags": []string{"Trip", "trip"}}} {
+		input["details"] = bad
+		f.request("POST", path, input, 400)
+	}
+	if len(f.entries(a)) != 0 {
+		t.Fatal("invalid details should not save an entry")
+	}
+	input["details"] = object{"tags": []string{" Personal "}, "notes": " Receipt ", "channel": "Cash", "pending": true, "taxDeductible": true}
+	id := decode[map[string]string](t, f.request("POST", path, input, 201))["id"]
+	row := f.with(april).activity().find(t, "manual")
+	if row.ID != id || row.Treatment != "pending" || row.Details.Notes != "Receipt" || row.Details.Tags[0] != "Personal" || !row.Details.TaxDeductible || row.Details.Channel != "Cash" {
+		t.Fatalf("manual details not saved %+v", row)
+	}
+	f.request("PUT", "transactions/"+id+"/details", object{"detailVersion": row.DetailVersion, "revision": 1, "details": object{"notes": "Cleared"}}, 200)
+	f.request("POST", path, input, 201)
+	if entries := f.entries(a); len(entries) != 1 || entries[0].Details.Notes != "Cleared" || entries[0].Revision != 1 || f.with(april).activity().Totals.Spending != "30.00" {
+		t.Fatal("retry duplicated an entry or overwrote later changes")
+	}
+}
+
 func TestTransactionDetailsStaySeparateFromRevisions(t *testing.T) {
 	f := newFixture(t)
 	bank := f.open("bank", "500")

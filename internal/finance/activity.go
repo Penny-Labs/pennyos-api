@@ -261,15 +261,23 @@ func addTransaction(s *scope, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	input, err := read[entryData](r)
+	input, err := read[struct {
+		entryData
+		Details *transactionAnnotations `json:"details"`
+	}](r)
 	if err != nil {
 		return nil, err
+	}
+	if input.Details != nil {
+		if err = input.Details.normalize(); err != nil {
+			return nil, err
+		}
 	}
 	src := a.authority("activity")
 	if src == "" {
 		return nil, invalid("activity_unsupported")
 	}
-	row := importRow{Original: sourceEntry{entryData: input}, Entry: input}
+	row := importRow{Original: sourceEntry{entryData: input.entryData}, Entry: input.entryData}
 	if msg := row.Entry.normalize(a.Currency, s.today); msg != "" {
 		return nil, invalid("invalid_transaction")
 	}
@@ -287,6 +295,15 @@ func addTransaction(s *scope, r *http.Request) (any, error) {
 	rules.suggest(rows, "manual")
 	if err = s.persistRows(a, src, "", rows); err != nil {
 		return nil, err
+	}
+	// A retry must never overwrite annotations saved after the first insert.
+	if input.Details != nil && rows[0].Action == "insert" {
+		_, err = s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET details=$5 WHERE workspace_id=$1::uuid
+			AND account_id=$2::uuid AND source_id=$3::uuid AND external_id=$4`,
+			s.workspace, a.ID, src, row.Entry.ExternalID, input.Details)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var id string
 	err = s.tx.QueryRow(s.ctx, `SELECT id::text FROM pennyos.activity WHERE workspace_id=$1::uuid

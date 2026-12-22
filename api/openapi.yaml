@@ -975,12 +975,25 @@ paths:
     post:
       operationId: addTransaction
       summary: Add a manual transaction using a stable external ID
+      description: Optional personal annotations are saved in the same request and stay separate from the original record. A retry with the same entry does not replace later edits.
       security: [{ session: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/Entry" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Entry"
+                - type: object
+                  properties:
+                    details:
+                      allOf:
+                        - $ref: "#/components/schemas/TransactionDetails"
+                        - not:
+                            anyOf:
+                              - required: [amount]
+                              - required: [date]
+                              - required: [description]
       responses:
         "201":
           description: Success

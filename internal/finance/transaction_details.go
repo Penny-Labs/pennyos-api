@@ -16,6 +16,10 @@ type editableFields struct {
 
 type transactionDetails struct {
 	editableFields
+	transactionAnnotations
+}
+
+type transactionAnnotations struct {
 	Channel string `json:"channel,omitempty"`
 	Notes   string `json:"notes,omitempty"`
 	// An explicit empty list clears suggested tags. Omission follows the rule.
@@ -55,14 +59,20 @@ func normalizeTags(tags []string) error {
 	return nil
 }
 
-func (d *transactionDetails) normalize(today string) error {
-	d.Description = strings.TrimSpace(d.Description)
+func (d *transactionAnnotations) normalize() error {
 	d.Channel = strings.TrimSpace(d.Channel)
 	d.Notes = strings.TrimSpace(strings.ReplaceAll(d.Notes, "\r\n", "\n"))
-	if d.Description != "" && !validText(d.Description, 240) ||
-		d.Date != "" && (!validDate(d.Date) || d.Date > today) ||
-		d.Channel != "" && !validText(d.Channel, 80) ||
+	if d.Channel != "" && !validText(d.Channel, 80) ||
 		d.Notes != "" && !validText(strings.ReplaceAll(d.Notes, "\n", " "), 2000) {
+		return invalid("invalid_transaction_details")
+	}
+	return normalizeTags(d.Tags)
+}
+
+func (d *transactionDetails) normalize(today string) error {
+	d.Description = strings.TrimSpace(d.Description)
+	if d.Description != "" && !validText(d.Description, 240) ||
+		d.Date != "" && (!validDate(d.Date) || d.Date > today) {
 		return invalid("invalid_transaction_details")
 	}
 	if d.Amount != "" {
@@ -70,7 +80,7 @@ func (d *transactionDetails) normalize(today string) error {
 			return err
 		}
 	}
-	return normalizeTags(d.Tags)
+	return d.transactionAnnotations.normalize()
 }
 
 func editTransactionDetails(s *scope, r *http.Request) (any, error) {
