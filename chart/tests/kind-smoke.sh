@@ -202,7 +202,12 @@ CREATE TABLE pennyos.kind_lifecycle_fixture (id integer PRIMARY KEY, marker text
 INSERT INTO pennyos.kind_lifecycle_fixture VALUES (1, 'retain-me');
 SQL
 baseline_fixture=$(read_fixture)
-[[ "$baseline_fixture" == '1|retain-me'$'\n''7|f' ]]
+# The image embeds these zero-padded migrations. Check both the clean
+# installation and the upgrade against the latest one in this checkout.
+migrations=(internal/database/migrations/*.up.sql)
+latest=${migrations[${#migrations[@]}-1]##*/}
+expected_ledger="$((10#${latest%%_*}))|f"
+[[ "$baseline_fixture" == '1|retain-me'$'\n'"$expected_ledger" ]]
 
 # Seed the Phase 0 schema and ledger before running the approved upgrade path.
 kubectl exec postgres -- createdb -U pennyos pennyos_phase0
@@ -215,7 +220,7 @@ INSERT INTO pennyos.upgrade_fixture VALUES ('phase-0-retained');
 SQL
 create_database_secret pennyos-upgrade pennyos_phase0
 run_migration pennyos-migrate-upgrade pennyos-upgrade Complete
-test "$(query_postgres pennyos_phase0 -c 'SELECT version, dirty FROM public.pennyos_schema_migrations;')" = '7|f'
+test "$(query_postgres pennyos_phase0 -c 'SELECT version, dirty FROM public.pennyos_schema_migrations;')" = "$expected_ledger"
 test "$(query_postgres pennyos_phase0 -c 'SELECT marker FROM pennyos.upgrade_fixture;')" = 'phase-0-retained'
 initial_cpu=$(cpu_request)
 test "$initial_cpu" != 25m

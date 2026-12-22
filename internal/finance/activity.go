@@ -145,13 +145,13 @@ func (s *scope) persistRows(a *account, src, job string, rows []importRow) error
 	return nil
 }
 
-func (s *scope) activityFor(accounts []*account, from, through string) ([]transaction, error) {
-	allowed := map[string]string{}
+// Restrict the source before pagination. Switching the activity source
+// leaves older revisions intact but must not displace any visible rows.
+func (s *scope) activityFor(accounts []*account, from, through string, limit *int, offset int) ([]transaction, error) {
 	ids := []string{}
 	for _, a := range accounts {
 		if a.Capabilities.Activity {
 			ids = append(ids, a.ID)
-			allowed[a.ID] = a.authority("activity")
 		}
 	}
 	entries := []transaction{}
@@ -161,11 +161,13 @@ func (s *scope) activityFor(accounts []*account, from, through string) ([]transa
 	rows, err := s.tx.Query(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
         COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result
         FROM pennyos.activity t
+        JOIN pennyos.account_sources src ON (src.workspace_id,src.account_id,src.id)=(t.workspace_id,t.account_id,t.source_id)
+            AND 'activity'=ANY(src.fields)
         JOIN pennyos.activity_revisions r ON r.workspace_id=t.workspace_id
             AND r.entry_id=t.id AND r.revision=t.revision
         WHERE t.workspace_id=$1::uuid AND t.account_id::text=ANY($2)
             AND r.effective BETWEEN $3::text::date AND $4::text::date
-        ORDER BY r.effective DESC,r.observed_at DESC,t.id`, s.workspace, ids, from, through)
+        ORDER BY r.effective DESC,r.observed_at DESC,t.id LIMIT $5 OFFSET $6`, s.workspace, ids, from, through, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -177,9 +179,6 @@ func (s *scope) activityFor(accounts []*account, from, through string) ([]transa
 		if err != nil {
 			return nil, err
 		}
-		if allowed[e.AccountID] != e.SourceID {
-			continue
-		}
 		e.Entry.classification = e.Entry.classified(e.Rule, correction)
 		e.Corrected = correction != nil
 		entries = append(entries, e)
@@ -187,12 +186,42 @@ func (s *scope) activityFor(accounts []*account, from, through string) ([]transa
 	return entries, rows.Err()
 }
 
-func accountTransactions(s *scope, r *http.Request) (any, error) {
+// A form opened before a change of authority must not silently post to
+// the new source. Clients can pin the selection they actually reviewed.
+func (s *scope) activityAccount(r *http.Request) (*account, error) {
 	a, err := s.account(chi.URLParam(r, "accountId"))
 	if err != nil {
 		return nil, err
 	}
-	return s.activityFor([]*account{a}, "0001-01-01", s.today)
+	if source, ok := s.query["sourceId"]; ok {
+		if len(source) != 1 || source[0] == "" {
+			return nil, invalid("invalid_selection")
+		}
+		if source[0] != a.authority("activity") {
+			return nil, &problem{http.StatusConflict, "activity_source_changed"}
+		}
+	}
+	return a, nil
+}
+
+func accountTransactions(s *scope, r *http.Request) (any, error) {
+	a, err := s.activityAccount(r)
+	if err != nil {
+		return nil, err
+	}
+	offset, err := pageNumber(s.query, "offset", 0)
+	if err != nil {
+		return nil, err
+	}
+	var limit *int
+	if s.query.Has("limit") {
+		n, err := pageNumber(s.query, "limit", 0)
+		if err != nil || n < 1 || n > 500 {
+			return nil, invalid("invalid_selection")
+		}
+		limit = &n
+	}
+	return s.activityFor([]*account{a}, "0001-01-01", s.today, limit, offset)
 }
 
 // Suggest familiar spellings without loading an account's full history.
@@ -222,7 +251,7 @@ func accountCategories(s *scope, r *http.Request) (any, error) {
 }
 
 func addTransaction(s *scope, r *http.Request) (any, error) {
-	a, err := s.account(chi.URLParam(r, "accountId"))
+	a, err := s.activityAccount(r)
 	if err != nil {
 		return nil, err
 	}
@@ -300,17 +329,29 @@ func getTransaction(s *scope, r *http.Request) (any, error) {
 	return s.transaction(chi.URLParam(r, "entryId"))
 }
 
+// Corrections and rules can change without adding a source revision.
+// Compare the classification the user reviewed as well as the revision.
+type reviewedClassification struct {
+	classification
+	Revision  int  `json:"revision"`
+	Corrected bool `json:"corrected"`
+}
+
 func correctTransaction(s *scope, r *http.Request) (any, error) {
 	e, err := s.transaction(chi.URLParam(r, "entryId"))
 	if err != nil {
 		return nil, err
 	}
 	input, err := read[struct {
-		Reset      bool            `json:"reset"`
-		Correction *classification `json:"correction"`
+		Reset      bool                    `json:"reset"`
+		Correction *classification         `json:"correction"`
+		Previous   *reviewedClassification `json:"previous"`
 	}](r)
 	if err != nil || input.Reset == (input.Correction != nil) {
 		return nil, invalid("invalid_classification")
+	}
+	if input.Previous != nil && *input.Previous != (reviewedClassification{e.Entry.classification, e.Revision, e.Corrected}) {
+		return nil, &problem{http.StatusConflict, "transaction_changed"}
 	}
 	if c := input.Correction; c != nil && (c.normalize() != "" || e.Entry.Basis != nil && c.Kind != "sale") {
 		return nil, invalid("invalid_classification")

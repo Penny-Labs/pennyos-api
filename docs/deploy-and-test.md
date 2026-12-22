@@ -52,7 +52,9 @@ kubectl -n pennyos-review create secret generic pennyos-migrator \
 
 ## Migrate, install and verify
 
-Before upgrading a database you plan to keep, take a backup and rehearse the restore below. Stop writes during an incompatible change. Run the [migration Job](../chart/README.md#configure-postgresql-and-install) with its image set to `ghcr.io/penny-labs/pennyos-api@` followed by the chosen API digest. Wait for completion. The Job gets the owner URL. The running API only needs the restricted URL and the key. The migration ledger in `public.pennyos_schema_migrations` should show version 8 and `dirty = false` for this checkpoint.
+Before upgrading a database you plan to keep, take a backup and rehearse the restore below. Stop writes during an incompatible change. Run the [migration Job](../chart/README.md#configure-postgresql-and-install) with its image set to `ghcr.io/penny-labs/pennyos-api@` followed by the chosen API digest. Wait for completion. The Job gets the owner URL. The running API only needs the restricted URL and the key. The migration ledger in `public.pennyos_schema_migrations` should show version 9 and `dirty = false` for this checkpoint.
+
+Schema 9 lets the runtime login decline an unconfirmed source match within a workspace. A row-level policy protects verified sources. The migration leaves existing records intact. Upgrade the API before the UI so that source review, paged history and concurrent correction checks are available. If you need to roll back, switch the UI back first.
 
 Schema 8 keeps earlier inline and paged previews. It adds preview edits, deletion of unapplied imports and account-specific transaction rules. Complete the API rollout before upgrading the UI and resuming imports. Older API binaries ignore rule results and cannot safely apply edited previews. Include the new table and columns in backups. After accepting edits, use a compatible API for rollback or restore a matching backup.
 

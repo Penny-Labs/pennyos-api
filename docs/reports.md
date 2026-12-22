@@ -22,6 +22,8 @@ Each record contains the signed source amount, the effective classification, its
 | Investment buy, reinvestment | Investment activity only. Recording a dividend and its reinvestment adds income once. |
 | Transfer, card or loan payment, deposit, withdrawal, owner contribution or withdrawal | Cash movements. No contribution to income or spending, even if the other side is missing. |
 
+An updated statement may supply a sale and its cost basis after you classified an earlier version as income or another kind. The previous correction stays visible. The record is marked `uncertain` and stays outside the totals until you review the conflict. Choose the sale classification or restore the latest source to use the reported proceeds and basis.
+
 Net is income less spending. The category list reconciles those two totals directly. An empty category denotes uncategorized activity. Net does not predict a bank balance. For example, a $100 credit card purchase records $100 of spending. Paying that bill moves cash and changes debt. Neither side of the payment adds spending. Enter interest paid separately as an expense when the statement provides that split.
 
 To reconcile a movement, use the same unique matching reference on its two sides. The selected period must contain exactly two eligible movement records on distinct accounts with equal and opposite nonzero amounts. Open the counterpart ID to inspect the other side. A missing side or reference is unmatched. Conflicting amounts, repeated references or a same-account pair are ambiguous. A filtered, excluded or hidden account cannot reveal a counterpart. Use a [classification correction](imports.md) to fix the kind, category or reference.

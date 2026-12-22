@@ -157,3 +157,27 @@ func TestManualActivityRetries(t *testing.T) {
 		t.Fatal("manual retry duplicated income")
 	}
 }
+
+func TestProtectTransactionFromStaleEdits(t *testing.T) {
+	f := newFixture(t)
+	bank := f.open("bank", "200")
+	f.importRows(bank, "one,2026-04-03,Grocer,-23.50,USD,expense,Food,,")
+	original := f.entries(bank)[0]
+	path := "transactions/" + original.ID + "/classification"
+	originalView := object{"revision": 1, "kind": "expense", "category": "Food", "reference": "", "corrected": false}
+	first := object{"previous": originalView, "correction": classification{Kind: "expense", Category: "Groceries"}}
+	f.request("PUT", path, first, 200)
+	// A second tab still has the same source revision but a different category.
+	f.request("PUT", path, object{"previous": originalView, "reset": true}, 409)
+	corrected := object{"revision": 1, "kind": "expense", "category": "Groceries", "reference": "", "corrected": true}
+	f.importRows(bank, "one,2026-04-03,Grocer,-21.50,USD,expense,Food,,")
+	f.request("PUT", path, object{"previous": corrected, "reset": true}, 409)
+	if row := f.entries(bank)[0]; row.Entry.Category != "Groceries" || row.Entry.Amount != "-21.50" || !row.Corrected {
+		t.Fatal("stale reset changed an updated transaction")
+	}
+	corrected["revision"] = 2
+	f.request("PUT", path, object{"previous": corrected, "reset": true}, 200)
+	if row := f.entries(bank)[0]; row.Entry.Category != "Food" || row.Corrected {
+		t.Fatal("reviewed reset did not restore the current source")
+	}
+}

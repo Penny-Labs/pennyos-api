@@ -71,7 +71,7 @@ The paths below are relative to `/v1/workspaces/{workspaceId}/finance`. Keep the
 2. Post the same input to `/accounts/{accountId}/imports`. A preview persists the mapped rows, their original values, line numbers and decisions. It changes no activity. You can omit the inspection call for known layouts. The four-row template produces four inserts.
 3. An **invalid** job blocks the whole file. Correct the listed lines and submit another preview. A broken quote can prevent parsing the rest of the file. Review the file layout when header or separator detection fails.
 4. Confirm a **preview** by posting to `/imports/{importId}/apply?version=N` with the latest `reviewVersion` as `N`. All revisions and the **applied** status commit together. The processed count moves from zero to the number of accepted rows, including duplicates. There is no asynchronous worker to start.
-5. After a timeout or restart read `/imports/{importId}` or the 50 most recent jobs from `/imports`. Retry a preview with the same ID. Replaying an applied job returns the recorded outcome. A **stale** preview means another apply or source change affected the decision. Preview the file again and review the changes.
+5. After a timeout or restart read `/imports/{importId}` or browse `GET /imports`. The list defaults to the 50 newest jobs in the selected views. Use `?limit=10&offset=50` for the next ten. The list accepts 1 to 50 jobs per page. Retry a preview with the same ID. Replaying an applied job returns the recorded outcome. A **stale** preview means another apply or source change affected the decision. Preview the file again and review the changes.
 
 The preview, detail and apply responses accept `offset` and `limit` for row decisions. The default and largest page size is 500. Keep reading until the number of reviewed decisions reaches `counts.total`. For example, `GET /imports/{importId}?offset=500&limit=20` returns the next 20 decisions. The detail endpoint lists errors first. Preview creation and apply return file order. Pagination never changes the rows processed by an apply.
 
@@ -152,7 +152,18 @@ Matching uses workspace, canonical account, source and external ID. Identical no
 
 Manual activity uses `POST /accounts/{accountId}/transactions` with the same fields in JSON, using `externalId` for the stable key. Retry with the same key and payload. A changed manual submission under an existing key returns a conflict.
 
+Read the current activity with `GET /accounts/{accountId}/transactions?offset=0&limit=10`. Entries are ordered by transaction date, then observation time, newest first. The optional page size is 1 to 500. Omitting it returns the remaining entries. Both GET and POST accept `sourceId` in the query. Pass the activity source shown on the account to prevent a switch in another tab from changing the destination. On HTTP 409 with `activity_source_changed`, reload the account and check its sources before continuing.
+
 Use `GET /transactions/{entryId}` to inspect the applied source revisions. `PUT /transactions/{entryId}/classification` accepts a correction containing kind, category and reference. Changes to the source preserve this correction. Send `{"reset":true}` to remove the correction or rule result and restore the latest source classification.
+
+To avoid overwriting a newer edit, send the last reviewed values in `previous` with either a correction or a reset. Copy `revision` and `corrected` from the transaction and the other three fields from its effective `entry`. A changed revision or classification returns HTTP 409 with `transaction_changed`. Review the current transaction before retrying.
+
+```json
+{
+  "previous": { "revision": 1, "corrected": false, "kind": "expense", "category": "Other", "reference": "" },
+  "correction": { "kind": "expense", "category": "Groceries", "reference": "" }
+}
+```
 
 ## Verification
 

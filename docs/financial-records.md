@@ -36,6 +36,8 @@ Append observations with `POST /accounts/{accountId}/valuations` or submit a com
 
 Each new account starts with a verified Manual source. Submit a statement label and a non-secret reference to `POST /accounts/{accountId}/sources`. Never enter a password, token or complete account number. A reference for the same source can belong to only one account in this workspace and data mode. An unconfirmed match supplies no financial data.
 
+For a proposed match on the wrong account, use `DELETE /accounts/{accountId}/sources/{sourceId}`. This releases the reference so you can propose it on the correct account. If the match has already been verified, the request returns HTTP 409 and keeps the source and its history.
+
 Use `PUT /accounts/{accountId}/sources/{sourceId}` to confirm the match and specify the fields it should supply. Each field has one authoritative source. Changing it keeps all prior observations and leaves the other fields untouched. To restore authority, assign the field back to its previous source. Separate basis data must match the holdings statement by date, symbol and quantity. The API reports missing or conflicting basis as unknown. The account detail includes all source observations and the field choices.
 
 The account's type and currency are fixed. Edit its name, inclusion and valuation method with `PUT /accounts/{accountId}`. Use `embeddedIn` on a liability only when a specific reported asset value already reflects that debt. An embedded debt and its parent must have the same currency, data mode and owner. Remove that link before moving the parent to a different owner.

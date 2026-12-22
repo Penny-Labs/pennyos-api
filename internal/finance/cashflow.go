@@ -83,7 +83,7 @@ func getActivity(s *scope, _ *http.Request) (any, error) {
 }
 
 func (s *scope) activityReport(p selection) (activityReport, error) {
-	entries, err := s.activityFor(p.accounts, p.From, p.Through)
+	entries, err := s.activityFor(p.accounts, p.From, p.Through, nil, 0)
 	if err != nil {
 		return activityReport{}, err
 	}
@@ -139,8 +139,14 @@ func summarizeActivity(p selection, entries []transaction) activityReport {
 // Contradictory signs remain reviewable without manufacturing cash flow.
 func (r *flowRecord) classify() {
 	e := r.Entry
-	n := decimal.RequireFromString(e.Amount)
 	r.Treatment = "uncertain"
+	// A reimport can add a sale basis after the user classified the
+	// earlier record. Preserve their edit, but do not count conflicting
+	// proceeds as ordinary income until they review the sale.
+	if e.Basis != nil && e.Kind != "sale" {
+		return
+	}
+	n := decimal.RequireFromString(e.Amount)
 	switch e.Kind {
 	case "income", "interest", "dividend":
 		if !n.IsNegative() {

@@ -88,6 +88,26 @@ func addSource(s *scope, r *http.Request) (any, error) {
 	return s.detail(a.ID)
 }
 
+func declineSource(s *scope, r *http.Request) (any, error) {
+	a, err := s.account(chi.URLParam(r, "accountId"))
+	if err != nil {
+		return nil, err
+	}
+	id := chi.URLParam(r, "sourceId")
+	if !a.hasSource(id, false) {
+		return nil, missing
+	}
+	tag, err := s.tx.Exec(s.ctx, `DELETE FROM pennyos.account_sources
+		WHERE workspace_id=$1::uuid AND account_id=$2::uuid AND id=$3::uuid AND NOT verified`, s.workspace, a.ID, id)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, &problem{http.StatusConflict, "source_verified"}
+	}
+	return s.detail(a.ID)
+}
+
 // Confirm the match explicitly. Transfer only the requested authorities and
 // keep prior observations, so the owner can switch any field back later.
 func verifySource(s *scope, r *http.Request) (any, error) {

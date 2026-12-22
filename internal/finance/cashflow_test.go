@@ -119,6 +119,26 @@ refund,2026-04-05,Refund,2,USD,refund,Fees,,
 	}
 }
 
+func TestSaleBasisConflictingWithAnEarlierCorrection(t *testing.T) {
+	f := newFixture(t)
+	fund := f.open("brokerage", "1250")
+	f.importRows(fund, "a,2026-04-01,Deposit,100,USD,unclassified,,,")
+	path := "transactions/" + f.entries(fund)[0].ID + "/classification"
+	f.request("PUT", path, object{"correction": classification{Kind: "income", Category: "Returns"}}, 200)
+	f.importRows(fund, "a,2026-04-01,Completed sale,100,USD,sale,,,85")
+	report := f.with(april).activity()
+	line := report.find(t, "a")
+	if !line.Corrected || line.Entry.Category != "Returns" || line.Treatment != "uncertain" || report.Totals.Income != "0.00" || report.Totals.Uncertain != 1 {
+		t.Fatal("the updated sale must retain the correction without counting proceeds as income")
+	}
+	f.request("PUT", path, object{"reset": true}, 200)
+	sale := f.with(april).activity()
+	if sale.Totals.Proceeds != "100.00" || sale.Totals.Income != "0.00" || sale.Totals.Uncertain != 0 {
+		t.Fatal("restoring the source did not recover sale proceeds")
+	}
+	assertAmount(t, sale.Totals.KnownGain, "15.00")
+}
+
 func TestActivitySelectionAndMovements(t *testing.T) {
 	f := newFixture(t)
 	f.feature("household", true)

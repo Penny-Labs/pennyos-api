@@ -17,9 +17,10 @@ paths:
       operationId: getReadiness
       summary: Check database readiness
       description: >-
-        Verify that PostgreSQL is reachable, the pennyos schema exists, and
-        the migration ledger records a clean version of at least 2. The
-        database check has a two-second deadline.
+        Verify that the encryption key is configured, the restricted runtime
+        login reaches PostgreSQL, the pennyos schema exists and the migration
+        ledger is clean at the version required by this API or later.
+        The database check has a two-second deadline.
       responses:
         "200":
           $ref: "#/components/responses/ProbeOK"
@@ -812,6 +813,18 @@ paths:
       - $ref: "#/components/parameters/Views"
       - $ref: "#/components/parameters/AccountID"
       - $ref: "#/components/parameters/SourceID"
+    delete:
+      operationId: declineSource
+      summary: Decline an unconfirmed match and release its reference
+      description: A verified source cannot be removed. A concurrent confirmation returns 409.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Account after declining the proposed match
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountDetail" }
+        default: { $ref: "#/components/responses/Error" }
     put:
       operationId: verifySource
       summary: Confirm a match and transfer selected field authorities
@@ -878,9 +891,19 @@ paths:
       - $ref: "#/components/parameters/Mode"
       - $ref: "#/components/parameters/Views"
       - $ref: "#/components/parameters/AccountID"
+      - name: sourceId
+        in: query
+        description: Expected activity source. A changed source returns 409 before reading or writing activity.
+        schema: { type: string, format: uuid }
     get:
       operationId: accountTransactions
       summary: List current activity from the selected source
+      parameters:
+        - $ref: "#/components/parameters/ListOffset"
+        - name: limit
+          in: query
+          description: Return a page in descending transaction date and observation order. Omit for all transactions.
+          schema: { type: integer, minimum: 1, maximum: 500 }
       security: [{ session: [] }]
       responses:
         "200":
@@ -948,12 +971,25 @@ paths:
     put:
       operationId: correctTransaction
       summary: Save or explicitly reset a classification override
+      description: Include previous to reject a stale source revision or changed classification with HTTP 409.
       security: [{ session: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/ClassificationInput" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ClassificationInput"
+                - type: object
+                  properties:
+                    previous:
+                      allOf:
+                        - $ref: "#/components/schemas/Classification"
+                        - type: object
+                          required: [revision, corrected]
+                          properties:
+                            revision: { type: integer, minimum: 1 }
+                            corrected: { type: boolean }
       responses:
         "200":
           description: Success
@@ -1171,7 +1207,12 @@ paths:
       - $ref: "#/components/parameters/Views"
     get:
       operationId: recentImports
-      summary: List the last 50 jobs in the selected views without row contents
+      summary: List import history in the selected views, newest first, without row contents
+      parameters:
+        - $ref: "#/components/parameters/ListOffset"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 50 }
       security: [{ session: [] }]
       responses:
         "200":
@@ -1409,6 +1450,11 @@ components:
       in: query
       description: Show matching decisions across the entire preview or applied import. Uses the current classification where available. Filtering only affects the response.
       schema: { type: string, enum: [unclassified, uncategorized, duplicates] }
+    ListOffset:
+      name: offset
+      in: query
+      description: Number of records to skip within the selected scope.
+      schema: { type: integer, minimum: 0, default: 0 }
     ImportOffset:
       name: offset
       in: query

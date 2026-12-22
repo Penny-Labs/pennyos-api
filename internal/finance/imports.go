@@ -238,6 +238,14 @@ func previewImport(s *scope, r *http.Request) (any, error) {
 }
 
 func recentImports(s *scope, _ *http.Request) (any, error) {
+	offset, err := pageNumber(s.query, "offset", 0)
+	if err != nil {
+		return nil, err
+	}
+	limit, err := pageNumber(s.query, "limit", 50)
+	if err != nil || limit < 1 || limit > 50 {
+		return nil, invalid("invalid_selection")
+	}
 	accounts, err := s.accounts("")
 	if err != nil {
 		return nil, err
@@ -248,7 +256,7 @@ func recentImports(s *scope, _ *http.Request) (any, error) {
 	}
 	rows, err := s.tx.Query(s.ctx, `SELECT id::text,account_id::text,source_id::text,created_at,applied_at,status,counts,review_version
         FROM pennyos.imports WHERE workspace_id=$1::uuid AND account_id::text=ANY($2)
-        ORDER BY created_at DESC,id DESC LIMIT 50`, s.workspace, ids)
+        ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`, s.workspace, ids, limit, offset)
 	if err != nil {
 		return nil, err
 	}
