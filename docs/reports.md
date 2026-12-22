@@ -49,6 +49,10 @@ Request `GET /overview` with the same filters. The response includes the activit
 
 Each measure reports its expected and known account counts, unconverted currency count, stale count and range of effective dates. `value` requires at least one eligible account and complete coverage. `knownValue` is the USD subtotal of available observations, or null when none are known. A zero observation counts. A stale observation still contributes with its date. Different dates can contribute to this current estimate. A missing statement, missing market value, absent exchange rate or unknown stake is never assigned a zero.
 
+### Trace investment payouts
+
+`GET /portfolio-income` returns recorded payouts in the selected period, grouped by investment account, month and transaction type. It uses the same date, account and currency filters as Activity. Each group counts transactions once and uses the included amount from any split. Dividends and interest count as income. Distributions stay separate. Reinvestments and sale proceeds are available under Activity. Use the group's dates, account, type and treatment to open its supporting transactions. No payout dates or amounts are predicted.
+
 ### Compare holdings to a target mix
 
 `GET /portfolio-targets` reads the desired USD allocation for this workspace, data mode and set of financial views. It covers the full set of included USD investment accounts in those views. Changing report dates or narrowing the account filter leaves the plan alone.
