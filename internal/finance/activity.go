@@ -43,16 +43,19 @@ type revision struct {
 }
 
 type transaction struct {
-	ID         string      `json:"id"`
-	AccountID  string      `json:"accountId"`
-	SourceID   string      `json:"sourceId"`
-	Revision   int         `json:"revision"`
-	ImportID   string      `json:"importId,omitempty"`
-	ObservedAt time.Time   `json:"observedAt"`
-	Entry      entryData   `json:"entry"`
-	Corrected  bool        `json:"corrected"`
-	Rule       *ruleResult `json:"rule,omitempty"`
-	History    []revision  `json:"history,omitempty"`
+	ID            string             `json:"id"`
+	AccountID     string             `json:"accountId"`
+	SourceID      string             `json:"sourceId"`
+	Revision      int                `json:"revision"`
+	ImportID      string             `json:"importId,omitempty"`
+	ObservedAt    time.Time          `json:"observedAt"`
+	Entry         entryData          `json:"entry"`
+	Details       transactionDetails `json:"details"`
+	DetailVersion int                `json:"detailVersion"`
+	SourceValues  *editableFields    `json:"sourceValues,omitempty"`
+	Corrected     bool               `json:"corrected"`
+	Rule          *ruleResult        `json:"rule,omitempty"`
+	History       []revision         `json:"history,omitempty"`
 }
 
 func (c *classification) normalize() string {
@@ -159,28 +162,24 @@ func (s *scope) activityFor(accounts []*account, from, through string, limit *in
 		return entries, nil
 	}
 	rows, err := s.tx.Query(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
-        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result
+        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result,t.details,t.detail_version
         FROM pennyos.activity t
         JOIN pennyos.account_sources src ON (src.workspace_id,src.account_id,src.id)=(t.workspace_id,t.account_id,t.source_id)
             AND 'activity'=ANY(src.fields)
         JOIN pennyos.activity_revisions r ON r.workspace_id=t.workspace_id
             AND r.entry_id=t.id AND r.revision=t.revision
         WHERE t.workspace_id=$1::uuid AND t.account_id::text=ANY($2)
-            AND r.effective BETWEEN $3::text::date AND $4::text::date
-        ORDER BY r.effective DESC,r.observed_at DESC,t.id LIMIT $5 OFFSET $6`, s.workspace, ids, from, through, limit, offset)
+            AND COALESCE((t.details->>'date')::date,r.effective) BETWEEN $3::text::date AND $4::text::date
+        ORDER BY COALESCE((t.details->>'date')::date,r.effective) DESC,r.observed_at DESC,t.id LIMIT $5 OFFSET $6`, s.workspace, ids, from, through, limit, offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var e transaction
-		var correction *classification
-		err = rows.Scan(&e.ID, &e.AccountID, &e.SourceID, &e.Revision, &e.ImportID, &e.ObservedAt, &e.Entry, &correction, &e.Rule)
+		e, err := scanTransaction(rows)
 		if err != nil {
 			return nil, err
 		}
-		e.Entry.classification = e.Entry.classified(e.Rule, correction)
-		e.Corrected = correction != nil
 		entries = append(entries, e)
 	}
 	return entries, rows.Err()
@@ -288,15 +287,26 @@ func addTransaction(s *scope, r *http.Request) (any, error) {
 	return map[string]string{"id": id}, err
 }
 
-func (s *scope) transaction(id string) (transaction, error) {
+func scanTransaction(row pgx.Row) (transaction, error) {
 	var e transaction
 	var correction *classification
-	err := s.tx.QueryRow(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
-        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result
+	err := row.Scan(&e.ID, &e.AccountID, &e.SourceID, &e.Revision, &e.ImportID, &e.ObservedAt, &e.Entry,
+		&correction, &e.Rule, &e.Details, &e.DetailVersion)
+	if err != nil {
+		return e, err
+	}
+	e.Entry.classification = e.Entry.classified(e.Rule, correction)
+	e.Corrected = correction != nil
+	e.applyDetails()
+	return e, nil
+}
+
+func (s *scope) transaction(id string) (transaction, error) {
+	e, err := scanTransaction(s.tx.QueryRow(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
+        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result,t.details,t.detail_version
         FROM pennyos.activity t JOIN pennyos.activity_revisions r
         ON r.workspace_id=t.workspace_id AND r.entry_id=t.id AND r.revision=t.revision
-        WHERE t.workspace_id=$1::uuid AND t.id::text=$2`, s.workspace, id).
-		Scan(&e.ID, &e.AccountID, &e.SourceID, &e.Revision, &e.ImportID, &e.ObservedAt, &e.Entry, &correction, &e.Rule)
+        WHERE t.workspace_id=$1::uuid AND t.id::text=$2`, s.workspace, id))
 	if err != nil {
 		return e, err
 	}
@@ -307,8 +317,6 @@ func (s *scope) transaction(id string) (transaction, error) {
 	if a.authority("activity") != e.SourceID {
 		return e, missing
 	}
-	e.Entry.classification = e.Entry.classified(e.Rule, correction)
-	e.Corrected = correction != nil
 	rows, err := s.tx.Query(s.ctx, `SELECT revision,COALESCE(import_id::text,''),observed_at,original
         FROM pennyos.activity_revisions WHERE workspace_id=$1::uuid AND entry_id=$2::uuid ORDER BY revision DESC`, s.workspace, e.ID)
 	if err != nil {

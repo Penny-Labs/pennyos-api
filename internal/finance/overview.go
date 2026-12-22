@@ -52,16 +52,18 @@ type component struct {
 }
 
 type overview struct {
-	Period          period      `json:"period"`
-	Flow            flowTotals  `json:"flow"`
-	NetWorth        measure     `json:"netWorth"`
-	Assets          measure     `json:"assets"`
-	Deductions      measure     `json:"deductions"`
-	Portfolio       measure     `json:"portfolio"`
-	Composition     []component `json:"composition"`
-	History         []snapshot  `json:"history"`
-	NetChange       *change     `json:"netChange"`
-	PortfolioChange *change     `json:"portfolioChange"`
+	Period          period          `json:"period"`
+	Flow            flowTotals      `json:"flow"`
+	Recent          []flowRecord    `json:"recent"`
+	Categories      []categoryTotal `json:"categories"`
+	NetWorth        measure         `json:"netWorth"`
+	Assets          measure         `json:"assets"`
+	Deductions      measure         `json:"deductions"`
+	Portfolio       measure         `json:"portfolio"`
+	Composition     []component     `json:"composition"`
+	History         []snapshot      `json:"history"`
+	NetChange       *change         `json:"netChange"`
+	PortfolioChange *change         `json:"portfolioChange"`
 }
 
 func getOverview(s *scope, _ *http.Request) (any, error) {
@@ -75,6 +77,8 @@ func getOverview(s *scope, _ *http.Request) (any, error) {
 	}
 	report := s.overview(p)
 	report.Flow = activity.Totals
+	report.Categories = activity.Categories
+	report.Recent = activity.Records[:min(5, len(activity.Records))]
 	return report, nil
 }
 

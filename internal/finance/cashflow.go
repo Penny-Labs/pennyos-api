@@ -17,6 +17,8 @@ type flowTotals struct {
 	Distributions string  `json:"distributions"`
 	UnknownBasis  int     `json:"unknownBasis"`
 	Records       int     `json:"records"`
+	Pending       int     `json:"pending"`
+	Ignored       int     `json:"ignored"`
 	IncomeCount   int     `json:"incomeCount"`
 	SpendingCount int     `json:"spendingCount"`
 	Uncertain     int     `json:"uncertain"`
@@ -110,11 +112,19 @@ func summarizeActivity(p selection, entries []transaction) activityReport {
 			src.First = e.Entry.Date
 		}
 		src.Latest = max(src.Latest, e.Entry.Date)
-		if e.Entry.Kind == "loan_payment" || e.Entry.Kind == "card_payment" {
+		if !e.Details.Ignored && !e.Details.Pending && (e.Entry.Kind == "loan_payment" || e.Entry.Kind == "card_payment") {
 			payments[e.AccountID] = append(payments[e.AccountID], e.ID)
 		}
 		rec := flowRecord{transaction: e, Treatment: src.Omitted}
-		if src.Omitted == "" {
+		switch {
+		case src.Omitted != "":
+		case e.Details.Ignored:
+			rec.Treatment = "ignored"
+			r.Totals.Ignored++
+		case e.Details.Pending:
+			rec.Treatment = "pending"
+			r.Totals.Pending++
+		default:
 			r.Totals.Records++
 			rec.classify()
 			if rec.Treatment == "movement" {

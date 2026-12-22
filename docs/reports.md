@@ -58,3 +58,11 @@ History uses only actual authoritative observations in the requested range. For 
 `netChange` and `portfolioChange` compare the first and last complete snapshots in range for the relevant measure. The response gives both dates and the signed changes by account. Fewer than two complete dates means the change is unavailable. Transfer activity, deposits and withdrawals can all change portfolio value. The difference is not an investment return. Historical reports apply today's account inclusion, ownership, method and verified source selections to the recorded observations.
 
 To verify these results on a disposable, migrated database, run `go test -count=1 -v ./internal/finance` with both test URLs. The combined example checks $235,525.50 in assets less $2,625 in separately deducted debt for $232,900.50 net worth. Its $29,350.50 portfolio is already in the asset total. A $60,000 mortgage already reflected in property equity takes gross debt to $62,625 and does not reduce net worth again.
+
+## Review transactions
+
+You can correct a displayed name, posting date or amount, add notes, record a payment channel and assign tags. The latest statement and its original revisions stay available. Clear an override to follow the statement again. A changed date moves the transaction to the corrected period. A changed amount affects cash flow, while dated balance observations continue to determine net worth.
+
+Pending and ignored rows remain searchable and exportable. They contribute nothing to cash flow, movement matching or debt payments. When both flags apply, the report counts the row as ignored. The tax-deductible flag is a personal label and has no effect on calculations. Account exclusions and unsupported currencies still take precedence.
+
+The overview includes the five latest rows and category totals for the same selection as its cash flow. When saving details, send the revision and detail version that you reviewed. An HTTP 409 means another edit or an import has changed the record. Reload before retrying.
