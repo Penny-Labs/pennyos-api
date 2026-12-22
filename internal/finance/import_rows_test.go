@@ -60,6 +60,34 @@ func TestPagedStatementDecisions(t *testing.T) {
 	}
 }
 
+func TestReplayMatchesOnlyTheOriginalAccountAndSource(t *testing.T) {
+	f := newFixture(t)
+	first, second := f.open("bank", "100"), f.open("bank", "200")
+	const purchase = "same,2026-04-03,Local store,-2.50,USD,expense,Food,,"
+	original := f.apply(f.preview(first, purchase))
+	other := f.apply(f.preview(second, purchase))
+	path := "accounts/" + first.ID + "/sources"
+	detail := decode[accountDetail](t, f.request("POST", path, object{"label": "Monthly export", "reference": "another"}, 201))
+	detail = decode[accountDetail](t, f.request("PUT", path+"/"+detail.Sources[1].ID, object{"verified": true, "fields": []string{"activity"}}, 200))
+	replacement := f.apply(f.preview(detail, purchase))
+	seen := map[string]bool{}
+	for _, job := range []importJob{original, other, replacement} {
+		id := job.Rows[0].TransactionID
+		if job.Counts.Insert != 1 || id == "" || seen[id] {
+			t.Fatal("one external ID conflated separate accounts or sources")
+		}
+		seen[id] = true
+	}
+	replay := f.apply(f.preview(detail, purchase))
+	if replay.Counts.Duplicates != 1 || replay.Rows[0].TransactionID != replacement.Rows[0].TransactionID {
+		t.Fatal("duplicate linked to the wrong transaction")
+	}
+	history := decode[importJob](t, f.request("GET", "imports/"+original.ID, nil, 200))
+	if history.Rows[0].TransactionID != "" || history.Rows[0].Current != nil {
+		t.Fatal("old statement exposed an inactive source")
+	}
+}
+
 func TestLateErrorsArePagedAndBlockTheWholeJob(t *testing.T) {
 	f := newFixture(t)
 	a := f.open("bank", "100")

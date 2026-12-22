@@ -74,6 +74,24 @@ func (c *counts) add(rows []importRow) {
 	}
 }
 
+// Probe the unique source key and the revision key once per requested ID.
+// An array predicate can instead read the entire account for every batch
+// when a statement is replayed before PostgreSQL has fresh statistics.
+const importMatches = `
+    FROM unnest($4::text[]) AS wanted(external_id)
+    CROSS JOIN LATERAL (
+        SELECT id,external_id,revision,correction,split_plan,details,rule_result,removed_at
+        FROM pennyos.activity
+        WHERE workspace_id=$1::uuid AND account_id=$2::uuid AND source_id=$3::uuid
+          AND external_id=wanted.external_id
+        LIMIT 1
+    ) t
+    CROSS JOIN LATERAL (
+        SELECT data FROM pennyos.activity_revisions
+        WHERE workspace_id=$1::uuid AND entry_id=t.id AND revision=t.revision
+        LIMIT 1
+    ) r`
+
 func (s *scope) plan(accountID, src string, rows []importRow) error {
 	index := map[string]int{}
 	ids := []string{}
@@ -91,17 +109,8 @@ func (s *scope) plan(accountID, src string, rows []importRow) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	// Look up each current revision by its full key. An unconstrained join
-	// can scan a freshly imported account once per batch before PostgreSQL
-	// has statistics for it.
 	existing, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.revision,t.correction IS NOT NULL OR t.split_plan IS NOT NULL,r.data,
-        t.details ? 'tags',t.details ? 'description',t.details ? 'ignored',t.removed_at IS NOT NULL
-        FROM pennyos.activity t
-        CROSS JOIN LATERAL (
-            SELECT data FROM pennyos.activity_revisions
-            WHERE workspace_id=$1::uuid AND entry_id=t.id AND revision=t.revision LIMIT 1
-        ) r
-        WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid AND t.external_id=ANY($4)`,
+        t.details ? 'tags',t.details ? 'description',t.details ? 'ignored',t.removed_at IS NOT NULL`+importMatches,
 		s.workspace, accountID, src, ids)
 	if err != nil {
 		return err

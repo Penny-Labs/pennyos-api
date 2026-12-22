@@ -52,13 +52,12 @@ func (s *scope) attachActivity(job importJob) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.id::text,r.data,t.rule_result,t.correction,t.split_plan,coalesce(t.details->>'amount','')
-		FROM pennyos.activity t JOIN pennyos.account_sources s
-		  ON (s.workspace_id,s.account_id,s.id)=(t.workspace_id,t.account_id,t.source_id)
-		JOIN pennyos.activity_revisions r
-		  ON (r.workspace_id,r.entry_id,r.revision)=(t.workspace_id,t.id,t.revision)
-		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid
-		  AND t.removed_at IS NULL AND 'activity'=ANY(s.fields) AND t.external_id=ANY($4)`, s.workspace, job.AccountID, job.SourceID, ids)
+	rows, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.id::text,r.data,t.rule_result,t.correction,t.split_plan,coalesce(t.details->>'amount','')`+
+		importMatches+`
+		WHERE t.removed_at IS NULL AND EXISTS (
+		    SELECT FROM pennyos.account_sources
+		    WHERE workspace_id=$1::uuid AND account_id=$2::uuid AND id=$3::uuid AND 'activity'=ANY(fields)
+		)`, s.workspace, job.AccountID, job.SourceID, ids)
 	if err != nil {
 		return err
 	}
