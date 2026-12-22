@@ -751,6 +751,66 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccountDetail" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/archived:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: archivedAccounts
+      summary: List archived accounts in this selection for restoration
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Archived accounts
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Account" } }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/archive:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: archiveAccount
+      summary: Archive an account and hide its financial history until restored
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "200":
+          description: Account ID
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordID" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/restore:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: restoreAccount
+      summary: Restore an archived account with its original history
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "200":
+          description: Account ID
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordID" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/accounts/{accountId}:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"

@@ -214,10 +214,15 @@ func (s *scope) account(id string) (*account, error) {
 // Resolve the authorized account set once, then batch-load its sources and
 // statements. A shared account appears once regardless of the number of views.
 func (s *scope) accounts(id string) ([]*account, error) {
+	return s.accountList(id, false)
+}
+
+func (s *scope) accountList(id string, archived bool) ([]*account, error) {
 	rows, err := s.tx.Query(s.ctx, `SELECT id::text,name,kind,currency,owner,COALESCE(business_id::text,''),
         included,COALESCE(embedded_in::text,''),method
         FROM pennyos.accounts WHERE workspace_id=$1::uuid AND mode=$2 AND ($3='' OR id::text=$3)
-        ORDER BY lower(name),id`, s.workspace, s.mode, id)
+        AND (archived_at IS NOT NULL)=$4
+        ORDER BY lower(name),id`, s.workspace, s.mode, id, archived)
 	if err != nil {
 		return nil, err
 	}

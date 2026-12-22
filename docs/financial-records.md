@@ -42,6 +42,8 @@ Use `PUT /accounts/{accountId}/sources/{sourceId}` to confirm the match and spec
 
 The account's type and currency are fixed. Edit its name, inclusion and valuation method with `PUT /accounts/{accountId}`. Use `embeddedIn` on a liability only when a specific reported asset value already reflects that debt. An embedded debt and its parent must have the same currency, data mode and owner. Remove that link before moving the parent to a different owner.
 
+Archive an account with `POST /accounts/{accountId}/archive` and an empty JSON object. First unlink embedded debt, recurring items and savings goals in all selected or combined views. Archiving removes the account and its transactions from current and historical reports, import lists and rule lists. Its stored history and source references remain reserved. To bring the records back, find the account in `GET /accounts/archived` and send an empty JSON object to `POST /accounts/{accountId}/restore`. Both operations respect the workspace, active views and data mode.
+
 ## Personal, Household and Business
 
 A workspace name has no effect on its features. The owner can turn each optional feature on or off independently in Settings. These views organize the same private workspace for one manager. They grant no invitations or access to another user's records.
