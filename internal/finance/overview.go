@@ -71,14 +71,14 @@ func getOverview(s *scope, _ *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	activity, err := s.activityReport(p)
+	activity, err := s.activityReport(p, 5)
 	if err != nil {
 		return nil, err
 	}
 	report := s.overview(p)
 	report.Flow = activity.Totals
 	report.Categories = activity.Categories
-	report.Recent = activity.Records[:min(5, len(activity.Records))]
+	report.Recent = activity.Records
 	return report, nil
 }
 

@@ -210,17 +210,31 @@ client,2026-04-18,Work,300,USD,income,,,
 }
 
 func TestDoNotGuessMovementMatches(t *testing.T) {
-	record := func(id, account, amount string) flowRecord {
-		return flowRecord{transaction: transaction{ID: id, AccountID: account, Entry: entryData{Currency: "USD", Amount: amount}}}
+	record := func(id, account, amount string) transaction {
+		return transaction{ID: id, AccountID: account, Entry: entryData{Currency: "USD", Amount: amount, classification: classification{Kind: "transfer", Reference: "check"}}}
 	}
-	items := []flowRecord{record("1", "a", "500"), record("2", "b", "-500"), record("3", "c", "-500")}
-	matchMovement(items, []int{0, 1, 2})
-	if items[0].Match != "ambiguous" || items[1].Counterpart != "" {
-		t.Fatal(items)
-	}
-	items[1].Entry.Amount = "-400"
-	matchMovement(items, []int{0, 1})
-	if items[0].Match != "ambiguous" || items[1].Counterpart != "" {
-		t.Fatal(items)
+	one, two := record("1", "a", "500"), record("2", "b", "-500")
+	for _, items := range [][]transaction{
+		{one, two, record("3", "c", "-500")},
+		{one, record("2", "b", "-400")},
+		{one, record("2", "a", "-500")},
+		{record("1", "a", "0"), record("2", "b", "0")},
+	} {
+		groups := movementGroups{}
+		var report activityReport
+		for _, e := range items {
+			groups.add(e)
+			report.Totals.Unmatched++
+			report.Records = append(report.Records, e.flow(""))
+		}
+		groups.finish(&report)
+		if report.Totals.Unmatched != len(items) {
+			t.Fatal(report.Totals)
+		}
+		for _, line := range report.Records {
+			if line.Match != "ambiguous" || line.Counterpart != "" {
+				t.Fatal(line)
+			}
+		}
 	}
 }

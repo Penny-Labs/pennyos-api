@@ -120,33 +120,36 @@ func getActivity(s *scope, _ *http.Request) (any, error) {
 		p.accounts = p.accounts[i : i+1]
 		p.AccountIDs = p.AccountIDs[i : i+1]
 	}
-	return s.activityReport(p)
+	return s.activityReport(p, 0)
 }
 
-func (s *scope) activityReport(p selection) (activityReport, error) {
-	entries, err := s.activityFor(p.accounts, p.From, p.Through, activityFilter{importID: p.ImportID})
-	if err != nil {
-		return activityReport{}, err
-	}
-	return summarizeActivity(p, entries), nil
-}
-
-func summarizeActivity(p selection, entries []transaction) activityReport {
-	r := activityReport{Period: p.period, Coverage: []*activityCoverage{}, Debts: []debt{}, Records: make([]flowRecord, len(entries))}
+// Overview and Activity read the same ordered stream. Keep the full detail
+// only for Activity. A positive recent limit never limits the totals.
+func (s *scope) activityReport(p selection, recent int) (activityReport, error) {
+	r := activityReport{Period: p.period, Coverage: []*activityCoverage{}, Debts: []debt{}, Records: []flowRecord{}}
 	sources := map[string]*activityCoverage{}
+	ids := []string{}
 	for _, a := range p.accounts {
 		if !a.Capabilities.Activity {
 			continue
 		}
 		item := &activityCoverage{AccountID: a.ID, SourceID: a.authority("activity"), Omitted: p.exclusion(a)}
-		r.Coverage = append(r.Coverage, item)
 		sources[a.ID] = item
+		r.Coverage = append(r.Coverage, item)
+		ids = append(ids, a.ID)
 	}
+	rows, err := s.activityRows(ids, p.From, p.Through, activityFilter{importID: p.ImportID})
+	if err != nil {
+		return r, err
+	}
+	defer rows.Close()
 	payments := map[string][]string{}
-	refs := map[string][]int{}
-	for i, e := range entries {
-		if !e.Details.Reviewed {
-			r.Totals.Unreviewed++
+	groups := movementGroups{}
+	amounts := flowAmounts{sums: map[string]decimal.Decimal{}, categories: map[categoryKey]categorySum{}}
+	for rows.Next() {
+		e, err := scanTransaction(rows)
+		if err != nil {
+			return r, err
 		}
 		src := sources[e.AccountID]
 		src.Count++
@@ -154,34 +157,29 @@ func summarizeActivity(p selection, entries []transaction) activityReport {
 			src.First = e.Entry.Date
 		}
 		src.Latest = max(src.Latest, e.Entry.Date)
-		if e.Split == nil && !e.ignored() && !e.Details.Pending && (e.Entry.Kind == "loan_payment" || e.Entry.Kind == "card_payment") {
+		if recent == 0 && e.Split == nil && !e.ignored() && !e.Details.Pending && (e.Entry.Kind == "loan_payment" || e.Entry.Kind == "card_payment") {
 			payments[e.AccountID] = append(payments[e.AccountID], e.ID)
 		}
-		rec := e.flow(src.Omitted)
-		switch rec.Treatment {
-		case "excluded", "unsupported_fx":
-		case "ignored":
-			r.Totals.Ignored++
-		case "pending":
-			r.Totals.Pending++
-		default:
-			r.Totals.Records++
-			if rec.Treatment == "movement" {
-				rec.Match = "unmatched"
-				if key := e.Entry.Reference; key != "" {
-					refs[key] = append(refs[key], i)
-				}
-			}
+		line := e.flow(src.Omitted)
+		if line.Treatment == "movement" {
+			r.Totals.Unmatched++
+			groups.add(e)
 		}
-		r.Records[i] = rec
+		amounts.add(&r.Totals, line)
+		if recent == 0 || len(r.Records) < recent {
+			r.Records = append(r.Records, line)
+		}
 	}
-	for _, group := range refs {
-		matchMovement(r.Records, group)
+	if err := rows.Err(); err != nil {
+		return r, err
 	}
-	r.summarizeCategories()
+	groups.finish(&r)
+	amounts.finish(&r)
 	r.summarizeCoverage()
-	r.summarizeDebts(p, payments)
-	return r
+	if recent == 0 {
+		r.summarizeDebts(p, payments)
+	}
+	return r, nil
 }
 
 func (e transaction) flow(omission string) flowRecord {
@@ -266,63 +264,123 @@ func (r *flowRecord) classify() {
 	}
 }
 
-func matchMovement(records []flowRecord, group []int) {
-	if len(group) == 1 {
+// Matching needs the first movement and a possible partner, even when a
+// counterpart is older than the recent rows. A third occurrence invalidates
+// the pair. A blank reference never establishes a match.
+type movementGroup struct {
+	firstID, account, currency, amount string
+	secondID                           string
+	count                              int
+}
+
+type movementGroups map[string]*movementGroup
+
+func (groups movementGroups) add(e transaction) {
+	key := e.Entry.Reference
+	if key == "" {
 		return
 	}
-	if len(group) == 2 {
-		a, b := &records[group[0]], &records[group[1]]
-		x, y := decimal.RequireFromString(a.Entry.Amount), decimal.RequireFromString(b.Entry.Amount)
-		if a.AccountID != b.AccountID && a.Entry.Currency == b.Entry.Currency && !x.IsZero() && x.Equal(y.Neg()) {
-			a.Match, b.Match = "matched", "matched"
-			a.Counterpart, b.Counterpart = b.ID, a.ID
-			return
-		}
+	g := groups[key]
+	if g == nil {
+		groups[key] = &movementGroup{firstID: e.ID, account: e.AccountID, currency: e.Entry.Currency, amount: e.Entry.Amount, count: 1}
+		return
 	}
-	for _, index := range group {
-		records[index].Match = "ambiguous"
+	g.count++
+	if g.count == 2 && g.account != e.AccountID && g.currency == e.Entry.Currency {
+		first := decimal.RequireFromString(g.amount)
+		if !first.IsZero() && first.Equal(decimal.RequireFromString(e.Entry.Amount).Neg()) {
+			g.secondID = e.ID
+		}
 	}
 }
 
-func (r *activityReport) summarizeCategories() {
-	type group struct{ kind, category string }
-	sums := map[string]decimal.Decimal{}
-	categories := map[group]decimal.Decimal{}
-	counts := map[group]int{}
-	totals := &r.Totals
-	for _, line := range r.Records {
-		switch line.Match {
-		case "unmatched", "ambiguous":
-			totals.Unmatched++
-		}
-		if line.Treatment == "uncertain" {
-			totals.Uncertain++
-		}
-		if line.Contribution == nil {
-			continue
-		}
-		amount := decimal.RequireFromString(*line.Contribution)
-		sums[line.Treatment] = sums[line.Treatment].Add(amount)
-		switch line.Treatment {
-		case "income", "spending":
-			if line.Treatment == "income" {
-				totals.IncomeCount++
-			} else {
-				totals.SpendingCount++
-			}
-			line.addCategories(amount, func(name string, n decimal.Decimal) {
-				key := group{line.Treatment, name}
-				categories[key] = categories[key].Add(n)
-				counts[key]++
-			})
-		case "proceeds":
-			if line.Gain == nil {
-				totals.UnknownBasis++
-			} else {
-				sums["gain"] = sums["gain"].Add(decimal.RequireFromString(*line.Gain))
-			}
+func (g *movementGroup) matched() bool { return g.count == 2 && g.secondID != "" }
+
+func (groups movementGroups) finish(r *activityReport) {
+	for _, g := range groups {
+		if g.matched() {
+			r.Totals.Unmatched -= 2
 		}
 	}
+	for i := range r.Records {
+		line := &r.Records[i]
+		if line.Treatment != "movement" {
+			continue
+		}
+		g := groups[line.Entry.Reference]
+		switch {
+		case g == nil || g.count == 1:
+			line.Match = "unmatched"
+		case g.matched():
+			line.Match = "matched"
+			line.Counterpart = g.firstID
+			if line.ID == g.firstID {
+				line.Counterpart = g.secondID
+			}
+		default:
+			line.Match = "ambiguous"
+		}
+	}
+}
+
+type categoryKey struct{ kind, category string }
+type categorySum struct {
+	amount decimal.Decimal
+	count  int
+}
+type flowAmounts struct {
+	sums       map[string]decimal.Decimal
+	categories map[categoryKey]categorySum
+}
+
+func (a flowAmounts) add(totals *flowTotals, line flowRecord) {
+	if !line.Details.Reviewed {
+		totals.Unreviewed++
+	}
+	switch line.Treatment {
+	case "excluded", "unsupported_fx":
+		return
+	case "ignored":
+		totals.Ignored++
+		return
+	case "pending":
+		totals.Pending++
+		return
+	}
+	totals.Records++
+	if line.Treatment == "uncertain" {
+		totals.Uncertain++
+	}
+	if line.Contribution == nil {
+		return
+	}
+	amount := decimal.RequireFromString(*line.Contribution)
+	a.sums[line.Treatment] = a.sums[line.Treatment].Add(amount)
+	switch line.Treatment {
+	case "income", "spending":
+		if line.Treatment == "income" {
+			totals.IncomeCount++
+		} else {
+			totals.SpendingCount++
+		}
+		line.addCategories(amount, func(name string, n decimal.Decimal) {
+			key := categoryKey{line.Treatment, name}
+			group := a.categories[key]
+			group.amount = group.amount.Add(n)
+			group.count++
+			a.categories[key] = group
+		})
+	case "proceeds":
+		if line.Gain == nil {
+			totals.UnknownBasis++
+		} else {
+			a.sums["gain"] = a.sums["gain"].Add(decimal.RequireFromString(*line.Gain))
+		}
+	}
+}
+
+func (a flowAmounts) finish(r *activityReport) {
+	totals, sums := &r.Totals, a.sums
 	totals.Income = sums["income"].StringFixed(2)
 	totals.Spending = sums["spending"].StringFixed(2)
 	totals.Net = sums["income"].Sub(sums["spending"]).StringFixed(2)
@@ -332,8 +390,8 @@ func (r *activityReport) summarizeCategories() {
 		totals.KnownGain = money(gain)
 	}
 	r.Categories = []categoryTotal{}
-	for key, amount := range categories {
-		r.Categories = append(r.Categories, categoryTotal{key.kind, key.category, amount.StringFixed(2), counts[key]})
+	for key, group := range a.categories {
+		r.Categories = append(r.Categories, categoryTotal{key.kind, key.category, group.amount.StringFixed(2), group.count})
 	}
 	slices.SortFunc(r.Categories, func(a, b categoryTotal) int {
 		return cmp.Or(cmp.Compare(a.Treatment, b.Treatment), cmp.Compare(a.Category, b.Category))
