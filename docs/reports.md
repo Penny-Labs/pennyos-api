@@ -82,3 +82,9 @@ The recurring endpoint compares the three most recent years of activity from inc
 These are suggestions. Review the amounts, dates and source entries before adding an item to the schedule. Nothing is enrolled automatically. Saving or dismissing a suggestion, marking a bill paid and tracking cancellation or a rate review only update PennyOS. They never contact a provider or change a bank balance.
 
 The schedule endpoint saves recurring items, savings targets and alert settings with the same per-selection isolation and version check as budgets. Savings progress can use a dated bank account balance or an amount entered by the user. No transfers are initiated.
+
+### Personal credit score history
+
+Use `GET /credit` and `PUT /credit` under the workspace finance path with only the Personal view selected. The signed-in user, workspace and data mode select the history. Save the full history with its current version. On a conflict, reload the list and reapply the change.
+
+Each dated observation has a source, model and score. The combination of source, model and date must be unique. Keep the same labels when adding a newer observation to a series. A positive `dropThreshold` compares the newest pair in each series. A nonempty `reviewOn` sets a date for an in-app reminder. These are manually recorded observations. PennyOS neither requests a credit report nor calculates a score from transactions. Do not include identifying numbers or login details in the labels.

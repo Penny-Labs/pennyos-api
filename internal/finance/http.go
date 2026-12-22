@@ -20,13 +20,13 @@ import (
 )
 
 type scope struct {
-	ctx                    context.Context
-	tx                     pgx.Tx
-	workspace, mode, today string
-	household, business    bool
-	query                  url.Values
-	views                  map[string]bool
-	businesses             []business
+	ctx                          context.Context
+	tx                           pgx.Tx
+	workspace, user, mode, today string
+	household, business          bool
+	query                        url.Values
+	views                        map[string]bool
+	businesses                   []business
 }
 
 type operation func(*scope, *http.Request) (any, error)
@@ -58,6 +58,8 @@ func Register(router chi.Router, access *identity.Service) {
 		handle("GET", "/schedule", 200, getSchedule)
 		handle("PUT", "/schedule", 200, saveSchedule)
 		handle("GET", "/recurring", 200, recurringSuggestions)
+		handle("GET", "/credit", 200, getCredit)
+		handle("PUT", "/credit", 200, saveCredit)
 		handle("GET", "/businesses", 200, listBusinesses)
 		handle("POST", "/businesses", 201, createBusiness)
 		handle("PUT", "/businesses/{businessId}", 200, editBusiness)
@@ -136,7 +138,7 @@ func handler(access *identity.Service, status int, fn operation) http.HandlerFun
 			if r.Method != http.MethodGet {
 				lock = " FOR UPDATE"
 			}
-			err = tx.QueryRow(s.ctx, `SELECT household,business FROM pennyos.workspaces WHERE id=$1::uuid`+lock, id).Scan(&s.household, &s.business)
+			err = tx.QueryRow(s.ctx, `SELECT household,business,current_setting('pennyos.user_id') FROM pennyos.workspaces WHERE id=$1::uuid`+lock, id).Scan(&s.household, &s.business, &s.user)
 			if err != nil {
 				return err
 			}

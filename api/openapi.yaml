@@ -1490,6 +1490,40 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RecurringSeries" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/credit:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: getCredit
+      summary: Read personal credit score history
+      description: Manually recorded scores for this user and workspace in the Personal view. Edit with the current version. There is no external credit inquiry.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Current personal credit score history
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreditHistory" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: saveCredit
+      summary: Replace personal credit score history
+      description: Manually recorded scores for this user and workspace in the Personal view. Edit with the current version. There is no external credit inquiry.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreditHistory" }
+      responses:
+        "200":
+          description: Current personal credit score history
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreditHistory" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/activity:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -2097,6 +2131,23 @@ components:
                 date: { type: string, format: date }
                 amount: { $ref: "#/components/schemas/PlanMoney" }
                 entryId: { type: string, format: uuid }
+    CreditHistory:
+      type: object
+      required: [version, scores, reviewOn, dropThreshold]
+      properties:
+        version: { type: integer, minimum: 0 }
+        reviewOn: { type: string, description: "Next reminder date in YYYY-MM-DD or empty for no reminder." }
+        dropThreshold: { type: integer, minimum: 0, maximum: 9999, description: "Point drop between consecutive scores from the same source and model. Zero disables alerts." }
+        scores:
+          type: array
+          items:
+            type: object
+            required: [source, model, date, score]
+            properties:
+              source: { type: string, minLength: 1, maxLength: 80 }
+              model: { type: string, minLength: 1, maxLength: 80 }
+              date: { type: string, format: date }
+              score: { type: integer, minimum: 1, maximum: 9999 }
     TransactionDetails:
       type: object
       additionalProperties: false
