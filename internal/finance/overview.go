@@ -53,9 +53,10 @@ type component struct {
 
 type overview struct {
 	balanceSheet
-	Flow       flowTotals      `json:"flow"`
-	Recent     []*flowRecord   `json:"recent"`
-	Categories []categoryTotal `json:"categories"`
+	Flow            flowTotals         `json:"flow"`
+	CashFlowHistory []cashFlowInterval `json:"cashFlowHistory"`
+	Recent          []*flowRecord      `json:"recent"`
+	Categories      []categoryTotal    `json:"categories"`
 }
 
 type balanceSheet struct {
@@ -80,10 +81,11 @@ func getOverview(s *scope, _ *http.Request) (any, error) {
 		return nil, err
 	}
 	return overview{
-		balanceSheet: s.balanceSheet(p),
-		Flow:         activity.Totals,
-		Categories:   activity.Categories,
-		Recent:       activity.Records,
+		balanceSheet:    s.balanceSheet(p),
+		Flow:            activity.Totals,
+		CashFlowHistory: activity.cashFlowHistory,
+		Categories:      activity.Categories,
+		Recent:          activity.Records,
 	}, nil
 }
 

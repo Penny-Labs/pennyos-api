@@ -72,7 +72,8 @@ type debt struct {
 
 type activityReport struct {
 	activitySummary
-	Records []*flowRecord `json:"records"`
+	Records         []*flowRecord `json:"records"`
+	cashFlowHistory []cashFlowInterval
 }
 
 type activitySummary struct {
@@ -182,6 +183,9 @@ func (s *scope) activityReport(p selection, recent int) (activityReport, error) 
 	payments := map[string][]string{}
 	groups := movementGroups{}
 	amounts := flowAmounts{sums: map[string]decimal.Decimal{}, categories: map[categoryKey]categorySum{}}
+	if recent > 0 {
+		amounts.timeline = newCashFlowBuckets(p.period)
+	}
 	for rows.Next() {
 		e, err := scanTransaction(rows)
 		if err != nil {
@@ -368,6 +372,7 @@ type categorySum struct {
 type flowAmounts struct {
 	sums       map[string]decimal.Decimal
 	categories map[categoryKey]categorySum
+	timeline   cashFlowBuckets
 }
 
 func (a flowAmounts) add(totals *flowTotals, line flowRecord) {
@@ -395,6 +400,9 @@ func (a flowAmounts) add(totals *flowTotals, line flowRecord) {
 	a.sums[line.Treatment] = a.sums[line.Treatment].Add(amount)
 	switch line.Treatment {
 	case "income", "spending":
+		if a.timeline != nil {
+			a.timeline.add(line.Entry.Date, line.Treatment, amount)
+		}
 		if line.Treatment == "income" {
 			totals.IncomeCount++
 		} else {
@@ -418,6 +426,7 @@ func (a flowAmounts) add(totals *flowTotals, line flowRecord) {
 
 func (a flowAmounts) finish(r *activityReport) {
 	totals, sums := &r.Totals, a.sums
+	r.cashFlowHistory = a.timeline.history()
 	totals.Income = sums["income"].StringFixed(2)
 	totals.Spending = sums["spending"].StringFixed(2)
 	totals.Net = sums["income"].Sub(sums["spending"]).StringFixed(2)

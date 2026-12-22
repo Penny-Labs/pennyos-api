@@ -29,6 +29,12 @@ func TestOverviewStreamsFullPeriodAndRetainsRecentMatches(t *testing.T) {
 	selected := f.with(april)
 	full := selected.activity()
 	summary := selected.overview()
+	history := summary.CashFlowHistory
+	if len(history) != 30 || history[6].Spending != "656.25" || history[12].Income != "1000.00" ||
+		history[13].Income != "4.00" || history[19].Spending != "-3.00" ||
+		history[14].Income != "0.00" || history[29].Spending != "0.00" {
+		t.Fatalf("overview timeline lost older postings or included a sale or transfer: %+v", history)
+	}
 	if len(summary.Recent) != 5 || !reflect.DeepEqual(summary.Flow, full.Totals) ||
 		!reflect.DeepEqual(summary.Categories, full.Categories) || !reflect.DeepEqual(summary.Recent, full.Records[:5]) {
 		t.Fatal("summary and activity disagree")
