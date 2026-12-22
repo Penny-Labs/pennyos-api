@@ -17,6 +17,7 @@ type importRow struct {
 	Action        string          `json:"action"`
 	Error         string          `json:"error,omitempty"`
 	Preserved     bool            `json:"preserved"`
+	ManualTags    bool            `json:"manualTags,omitempty"`
 	Previous      int             `json:"previousRevision"`
 	Rule          *ruleResult     `json:"rule,omitempty"`
 	Correction    *classification `json:"correction,omitempty"`
@@ -92,7 +93,7 @@ func (s *scope) plan(accountID, src string, rows []importRow) error {
 	// Look up each current revision by its full key. An unconstrained join
 	// can scan a freshly imported account once per batch before PostgreSQL
 	// has statistics for it.
-	existing, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.revision,t.correction IS NOT NULL,r.data
+	existing, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.revision,t.correction IS NOT NULL,r.data,t.details ? 'tags'
         FROM pennyos.activity t
         CROSS JOIN LATERAL (
             SELECT data FROM pennyos.activity_revisions
@@ -109,12 +110,14 @@ func (s *scope) plan(accountID, src string, rows []importRow) error {
 		var version int
 		var corrected bool
 		var data entryData
-		if err := existing.Scan(&id, &version, &corrected, &data); err != nil {
+		var manualTags bool
+		if err := existing.Scan(&id, &version, &corrected, &data, &manualTags); err != nil {
 			return err
 		}
 		row := &rows[index[id]]
 		row.Previous = version
 		row.Preserved = corrected
+		row.ManualTags = manualTags
 		row.Action = "update"
 		if reflect.DeepEqual(row.Entry, data) {
 			row.Action = "duplicate"

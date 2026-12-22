@@ -95,7 +95,24 @@ Use `DELETE /imports/{importId}?version=N` to discard an invalid, stale or pendi
 
 ### Transaction rules
 
-A rule belongs to one account. Active rules run on new manual entries and statement previews according to their source setting. Lower priority numbers run first, followed by older rules on ties. The first applicable match wins. Description matching ignores case. Amount limits include the endpoints and use the absolute amount in account currency. Blank action fields keep the corresponding source values. A rule must set a classification, a category or both. Manual corrections take precedence. A rule cannot turn a sale with known cost basis into another kind.
+A rule belongs to one account. Active rules run on new manual entries and statement previews according to their source setting. Lower priority numbers run first, followed by older rules on ties. The first applicable match normally stops processing. Set `continue` to true to let subsequent rules fill unset fields and add distinct tags. Rules always match the source values. Description matching ignores case unless `caseSensitive` is true. Amount limits include the endpoints and use the absolute amount in account currency.
+
+Use `match: "group"` with an empty pattern to combine conditions. Each group joins its terms with `all` or `any`. For example, this group matches purchases of at least 15 at merchants containing Market or Bakery.
+
+```json
+{
+  "mode": "all",
+  "terms": [
+    { "field": "amount", "operator": "gte", "value": "15.00" },
+    { "mode": "any", "terms": [
+      { "field": "description", "operator": "contains", "value": "Market" },
+      { "field": "description", "operator": "contains", "value": "Bakery" }
+    ] }
+  ]
+}
+```
+
+Put this object in `definition.conditions` and select `direction: "out"`. Use at least one action from kind, category and tags. When testing a single rule against existing records, blank actions keep their existing values. Supplied tags replace earlier suggestions. Your own tag edits, including an explicit empty list, override rule tags. Manual classifications are protected. A rule cannot turn a sale with known cost basis into another kind. Use `draft: true` with `enabled: false` to save conditions for testing without applying them.
 
 Use `POST /rules/test` to see the effect of one rule. Replace the example account ID with one from `GET /accounts`.
 

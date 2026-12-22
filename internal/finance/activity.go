@@ -129,7 +129,7 @@ const writeEntries = `WITH batch AS (
         SELECT $1::uuid,$2::uuid,$3::uuid,external_id,correction,rule_result FROM batch
     ON CONFLICT (workspace_id,account_id,source_id,external_id)
         DO UPDATE SET revision=activity.revision+1,correction=COALESCE(activity.correction,excluded.correction),
-            rule_result=excluded.rule_result
+            rule_result=CASE WHEN activity.correction IS NOT NULL THEN activity.rule_result ELSE excluded.rule_result END
     RETURNING id,revision,external_id
 )
 INSERT INTO pennyos.activity_revisions(workspace_id,account_id,source_id,entry_id,revision,
@@ -368,7 +368,9 @@ func correctTransaction(s *scope, r *http.Request) (any, error) {
 	if c := input.Correction; c != nil && (c.normalize() != "" || e.Entry.Basis != nil && c.Kind != "sale") {
 		return nil, invalid("invalid_classification")
 	}
-	_, err = s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET correction=$1,rule_result=NULL WHERE workspace_id=$2::uuid AND id=$3::uuid`,
+	_, err = s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET correction=$1,
+		rule_result=CASE WHEN $1::jsonb IS NOT NULL AND rule_result ? 'tags' THEN rule_result END
+        WHERE workspace_id=$2::uuid AND id=$3::uuid`,
 		input.Correction, s.workspace, e.ID)
 	if err != nil {
 		return nil, err

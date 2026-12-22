@@ -1817,6 +1817,22 @@ components:
           enum: [income, expense, refund, transfer, card_payment, loan_payment, sale, buy, dividend, reinvestment, deposit, withdrawal, owner_contribution, owner_withdrawal, interest, distribution, unclassified]
         category: { type: string, maxLength: 80 }
         reference: { type: string, maxLength: 120 }
+    RuleCondition:
+      type: object
+      description: A group has mode and one or more terms. A leaf has field, operator and value. Groups nest up to five levels. Amount compares absolute values in account currency. Date uses YYYY-MM-DD.
+      oneOf:
+        - required: [mode, terms]
+        - required: [field, operator, value]
+      properties:
+        mode: { type: string, enum: [all, any] }
+        terms:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/RuleCondition" }
+        field: { type: string, enum: [description, category, kind, reference, externalId, currency, amount, date] }
+        operator: { type: string, enum: [contains, not_contains, equals, not_equals, starts_with, ends_with, lt, lte, gt, gte] }
+        value: { type: string, minLength: 1, maxLength: 240 }
+        caseSensitive: { type: boolean, default: false, description: Text fields only }
     RuleDefinition:
       type: object
       required: [name, priority, enabled, source, match, pattern, direction]
@@ -1824,14 +1840,19 @@ components:
         name: { type: string, minLength: 1, maxLength: 100 }
         priority: { type: integer, minimum: 1, maximum: 9999, description: Lower numbers run first. Older rules break ties. }
         enabled: { type: boolean }
+        draft: { type: boolean, description: Disabled draft rules can be tested but never applied. }
+        continue: { type: boolean, description: Continue to later automatic rules for additional tags and unset fields. Defaults to stop. }
         source: { type: string, enum: [all, import, manual] }
-        match: { type: string, enum: [contains, equals, starts_with, ends_with] }
-        pattern: { type: string, minLength: 1, maxLength: 240, description: Case-insensitive literal text in the description }
+        match: { type: string, enum: [contains, equals, starts_with, ends_with, group] }
+        pattern: { type: string, maxLength: 240, description: Literal text in the description. Empty only for group matches. }
+        caseSensitive: { type: boolean, default: false }
+        conditions: { $ref: "#/components/schemas/RuleCondition" }
         direction: { type: string, enum: [any, in, out] }
         minimum: { $ref: "#/components/schemas/Cash" }
         maximum: { $ref: "#/components/schemas/Cash" }
         kind: { type: string, description: Classification kind or empty to keep the source kind }
-        category: { type: string, maxLength: 80, description: Leave blank to keep the source category. Set kind or category or both. }
+        category: { type: string, maxLength: 80, description: "Leave blank to keep the existing category. Set at least one of kind, category or tags." }
+        tags: { type: array, items: { type: string, maxLength: 80 }, uniqueItems: true }
     RuleRequest:
       type: object
       required: [accountId, definition]
@@ -1845,6 +1866,7 @@ components:
       type: object
       required: [id, accountId, version, definition]
       properties:
+        updatedAt: { type: string, format: date-time, description: Unavailable for edits before version 12 of the schema. }
         id: { type: string, format: uuid }
         accountId: { type: string, format: uuid }
         version: { type: integer, minimum: 1 }
@@ -1857,6 +1879,15 @@ components:
         name: { type: string }
         kind: { type: string }
         category: { type: string }
+        tags: { type: array, items: { type: string } }
+        additional:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
     RuleReview:
       type: object
       required: [matched, changes, protected, examples, token]
@@ -1877,6 +1908,9 @@ components:
               amount: { type: string }
               before: { $ref: "#/components/schemas/Classification" }
               after: { $ref: "#/components/schemas/Classification" }
+              beforeTags: { type: array, items: { type: string } }
+              afterTags: { type: array, items: { type: string } }
+              manualTags: { type: boolean }
     PreviewEdit:
       allOf:
         - $ref: "#/components/schemas/ClassificationInput"
@@ -2072,7 +2106,7 @@ components:
         amount: { type: string, pattern: '^-?[0-9]{1,16}(\.[0-9]{1,2})?$' }
         channel: { type: string, maxLength: 80 }
         notes: { type: string, maxLength: 2000 }
-        tags: { type: array, items: { type: string, maxLength: 80 }, uniqueItems: true }
+        tags: { type: array, items: { type: string, maxLength: 80 }, uniqueItems: true, description: Omit to use rule tags. An empty array clears all tags explicitly. }
         pending: { type: boolean }
         ignored: { type: boolean }
         taxDeductible: { type: boolean }
@@ -2238,6 +2272,7 @@ components:
               entry: { $ref: "#/components/schemas/RawEntry" }
               error: { type: string }
               preserved: { type: boolean }
+              manualTags: { type: boolean, description: Existing personal tags have priority over rule suggestions. }
               previousRevision: { type: integer }
               correction: { $ref: "#/components/schemas/Classification" }
               rule: { $ref: "#/components/schemas/RuleResult" }

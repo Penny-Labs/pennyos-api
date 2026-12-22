@@ -54,6 +54,8 @@ kubectl -n pennyos-review create secret generic pennyos-migrator \
 
 Before upgrading a database you plan to keep, take a backup and rehearse the restore below. Stop writes during an incompatible change. Run the [migration Job](../chart/README.md#configure-postgresql-and-install) with its image set to `ghcr.io/penny-labs/pennyos-api@` followed by the chosen API digest. Wait for completion. The Job gets the owner URL. The running API only needs the restricted URL and the key. The migration ledger in `public.pennyos_schema_migrations` should show version 11 and `dirty = false` for this checkpoint.
 
+Schema 12 records the last edit time of new and updated rules. Complete the API rollout before enabling grouped rules in the UI. Earlier binaries cannot interpret those conditions and may match more entries than intended. Keep the newer API when rolling back only the UI.
+
 Schema 11 stores budgets, categories and tags separately for each workspace, data mode and selection of views. No existing transactions change.
 
 Schema 10 adds personal edits to transactions. Existing rows start with empty details. Upgrade the API before the UI. If reverting to an older API, its reports omit these edits and may count pending or ignored entries.

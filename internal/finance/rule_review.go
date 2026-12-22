@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -15,6 +16,9 @@ type ruleExample struct {
 	Amount      string         `json:"amount"`
 	Before      classification `json:"before"`
 	After       classification `json:"after"`
+	BeforeTags  []string       `json:"beforeTags,omitempty"`
+	AfterTags   []string       `json:"afterTags,omitempty"`
+	ManualTags  bool           `json:"manualTags,omitempty"`
 }
 
 type ruleReview struct {
@@ -67,25 +71,54 @@ func (s *scope) reviewRule(a *account, rule transactionRule, importID, token str
 	return review, nil
 }
 
-func (r *ruleReview) consider(id string, e entryData, source string, before classification, protected bool) bool {
+func (r *ruleReview) consider(id string, e entryData, source string, prev *ruleResult, protected, manualTags bool) *ruleResult {
 	if !r.rule.Definition.matches(e, source) {
-		return false
+		return nil
 	}
 	r.Matched++
-	_ = r.digest.Encode([]any{id, e, before, protected})
-	if protected || r.rule.Definition.conflicts(e) {
+	_ = r.digest.Encode([]any{id, e, prev, protected, manualTags})
+	next := r.rule.result()
+	if protected || r.rule.Definition.conflicts(e) || manualTags && next.Kind == "" && next.Category == "" {
 		r.Protected++
-		return false
+		return nil
 	}
-	after := e.classified(r.rule.result(), nil)
-	if before == after {
-		return false
+	// A test applies just the requested actions. A tag-only change must
+	// never erase an earlier rule's classification, or vice versa.
+	var tags []string
+	if manualTags {
+		next.Tags = nil
+	}
+	if prev != nil {
+		tags = prev.Tags
+		if (next.Kind == "" && prev.Kind != "") || (next.Category == "" && prev.Category != "") || (len(next.Tags) == 0 && len(tags) > 0) {
+			for _, credit := range append([]ruleCredit{{prev.ID, prev.Name}}, prev.Additional...) {
+				if credit.ID != next.ID {
+					next.Additional = append(next.Additional, credit)
+				}
+			}
+		}
+		if next.Kind == "" {
+			next.Kind = prev.Kind
+		}
+		if next.Category == "" {
+			next.Category = prev.Category
+		}
+		if len(next.Tags) == 0 {
+			next.Tags = tags
+		}
+	}
+	before, after := e.classified(prev, nil), e.classified(next, nil)
+	if before == after && (manualTags || slices.Equal(tags, next.Tags)) {
+		return nil
 	}
 	r.Changes++
 	if len(r.Examples) < 5 {
-		r.Examples = append(r.Examples, ruleExample{e.Date, e.Description, e.Amount, before, after})
+		r.Examples = append(r.Examples, ruleExample{e.Date, e.Description, e.Amount, before, after, tags, next.Tags, manualTags})
 	}
-	return r.apply
+	if !r.apply {
+		return nil
+	}
+	return next
 }
 
 func (s *scope) reviewDraft(job importJob, review *ruleReview) error {
@@ -97,9 +130,8 @@ func (s *scope) reviewDraft(job importJob, review *ruleReview) error {
 		changed := false
 		for i := range rows {
 			row := &rows[i]
-			before := row.Entry.classified(row.Rule, row.Correction)
-			if review.consider(row.Entry.ExternalID, row.Entry, "import", before, !row.editable() || row.Correction != nil) {
-				row.Rule = review.rule.result()
+			if next := review.consider(row.Entry.ExternalID, row.Entry, "import", row.Rule, !row.editable() || row.Correction != nil, row.ManualTags); next != nil {
+				row.Rule = next
 				changed = true
 			}
 		}
@@ -119,7 +151,7 @@ func (s *scope) reviewDraft(job importJob, review *ruleReview) error {
 // scan without loading the account history into memory or skipping rows.
 func (s *scope) reviewActivity(accountID, sourceID, importID string, review *ruleReview) error {
 	_, err := s.tx.Exec(s.ctx, `DECLARE rule_entries NO SCROLL CURSOR FOR
-		SELECT t.id::text,r.data,t.correction,t.rule_result,r.import_id IS NOT NULL
+		SELECT t.id::text,r.data,t.correction,t.rule_result,r.import_id IS NOT NULL,t.details ? 'tags'
 		FROM pennyos.activity t JOIN pennyos.activity_revisions r
 		  ON (t.workspace_id,t.id,t.revision)=(r.workspace_id,r.entry_id,r.revision)
 		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid
@@ -134,19 +166,19 @@ func (s *scope) reviewActivity(accountID, sourceID, importID string, review *rul
 		if err != nil {
 			return err
 		}
-		ids, count, err := review.activityMatches(rows)
+		updates, count, err := review.activityMatches(rows)
 		if err != nil {
 			return err
 		}
-		if len(ids) > 0 {
-			tag, err := s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET rule_result=$1
+		if len(updates) > 0 {
+			tag, err := s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET rule_result=u.value FROM jsonb_each($1::jsonb) u
 				WHERE workspace_id=$2::uuid AND account_id=$3::uuid AND source_id=$4::uuid
-				AND id=ANY($5::text[]::uuid[]) AND correction IS NULL`,
-				review.rule.result(), s.workspace, accountID, sourceID, ids)
+				AND id=u.key::uuid AND correction IS NULL`,
+				updates, s.workspace, accountID, sourceID)
 			if err != nil {
 				return err
 			}
-			if tag.RowsAffected() != int64(len(ids)) {
+			if tag.RowsAffected() != int64(len(updates)) {
 				return conflict
 			}
 		}
@@ -156,27 +188,27 @@ func (s *scope) reviewActivity(accountID, sourceID, importID string, review *rul
 	}
 }
 
-func (r *ruleReview) activityMatches(rows pgx.Rows) ([]string, int, error) {
+func (r *ruleReview) activityMatches(rows pgx.Rows) (map[string]*ruleResult, int, error) {
 	defer rows.Close()
-	var ids []string
+	updates := map[string]*ruleResult{}
 	count := 0
 	for rows.Next() {
 		var id string
 		var e entryData
 		var correction *classification
 		var rule *ruleResult
-		var imported bool
-		if err := rows.Scan(&id, &e, &correction, &rule, &imported); err != nil {
+		var imported, manualTags bool
+		if err := rows.Scan(&id, &e, &correction, &rule, &imported, &manualTags); err != nil {
 			return nil, 0, err
 		}
 		source := "manual"
 		if imported {
 			source = "import"
 		}
-		if r.consider(id, e, source, e.classified(rule, correction), correction != nil) {
-			ids = append(ids, id)
+		if next := r.consider(id, e, source, rule, correction != nil, manualTags); next != nil {
+			updates[id] = next
 		}
 		count++
 	}
-	return ids, count, rows.Err()
+	return updates, count, rows.Err()
 }

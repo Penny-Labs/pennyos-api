@@ -2,27 +2,35 @@ package finance
 
 import (
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/shopspring/decimal"
 )
 
 type ruleDefinition struct {
-	Name      string  `json:"name"`
-	Enabled   bool    `json:"enabled"`
-	Priority  int     `json:"priority"`
-	Source    string  `json:"source"`
-	Match     string  `json:"match"`
-	Pattern   string  `json:"pattern"`
-	Direction string  `json:"direction"`
-	Minimum   *string `json:"minimum"`
-	Maximum   *string `json:"maximum"`
-	Kind      string  `json:"kind"`
-	Category  string  `json:"category"`
+	Name          string         `json:"name"`
+	Enabled       bool           `json:"enabled"`
+	Draft         bool           `json:"draft,omitempty"`
+	Continue      bool           `json:"continue,omitempty"`
+	Priority      int            `json:"priority"`
+	Source        string         `json:"source"`
+	Match         string         `json:"match"`
+	Pattern       string         `json:"pattern"`
+	CaseSensitive bool           `json:"caseSensitive,omitempty"`
+	Conditions    *ruleCondition `json:"conditions,omitempty"`
+	Direction     string         `json:"direction"`
+	Minimum       *string        `json:"minimum"`
+	Maximum       *string        `json:"maximum"`
+	Kind          string         `json:"kind"`
+	Category      string         `json:"category"`
+	Tags          []string       `json:"tags,omitempty"`
 }
 
 type transactionRule struct {
+	UpdatedAt  *time.Time     `json:"updatedAt,omitempty"`
 	ID         string         `json:"id"`
 	AccountID  string         `json:"accountId"`
 	Version    int            `json:"version"`
@@ -32,17 +40,24 @@ type transactionRule struct {
 // Keep the outcome even if the rule is renamed, paused or deleted. Neither
 // the source revision nor a manual correction is a rule's scratch space.
 type ruleResult struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Kind     string `json:"kind"`
-	Category string `json:"category"`
+	ID         string       `json:"id"`
+	Name       string       `json:"name"`
+	Kind       string       `json:"kind"`
+	Category   string       `json:"category"`
+	Tags       []string     `json:"tags,omitempty"`
+	Additional []ruleCredit `json:"additional,omitempty"`
+}
+
+type ruleCredit struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 func (d *ruleDefinition) normalize() error {
 	d.Name = strings.TrimSpace(d.Name)
 	d.Pattern = strings.TrimSpace(d.Pattern)
 	d.Category = strings.TrimSpace(d.Category)
-	if !validText(d.Name, 100) || !validText(d.Pattern, 240) || d.Priority < 1 || d.Priority > 9999 {
+	if !validText(d.Name, 100) || d.Priority < 1 || d.Priority > 9999 || d.Draft && d.Enabled {
 		return invalid("invalid_rule")
 	}
 	if d.Source != "all" && d.Source != "import" && d.Source != "manual" {
@@ -53,10 +68,23 @@ func (d *ruleDefinition) normalize() error {
 	}
 	switch d.Match {
 	case "contains", "equals", "starts_with", "ends_with":
+		if !validText(d.Pattern, 240) || d.Conditions != nil {
+			return invalid("invalid_rule")
+		}
+	case "group":
+		if d.Conditions == nil || d.Pattern != "" || d.CaseSensitive {
+			return invalid("invalid_rule_conditions")
+		}
+		if err := d.Conditions.normalize(0); err != nil {
+			return err
+		}
 	default:
 		return invalid("invalid_rule")
 	}
-	if d.Kind == "" && d.Category == "" {
+	if err := normalizeTags(d.Tags); err != nil {
+		return err
+	}
+	if d.Kind == "" && d.Category == "" && len(d.Tags) == 0 {
 		return invalid("missing_rule_action")
 	}
 	action := classification{Kind: d.Kind, Category: d.Category}
@@ -81,24 +109,12 @@ func (d ruleDefinition) matches(entry entryData, source string) bool {
 	if d.Source != "all" && d.Source != source {
 		return false
 	}
-	text, pattern := strings.ToLower(entry.Description), strings.ToLower(d.Pattern)
-	switch d.Match {
-	case "contains":
-		if !strings.Contains(text, pattern) {
+	if d.Conditions != nil {
+		if !d.Conditions.matches(entry) {
 			return false
 		}
-	case "equals":
-		if text != pattern {
-			return false
-		}
-	case "starts_with":
-		if !strings.HasPrefix(text, pattern) {
-			return false
-		}
-	case "ends_with":
-		if !strings.HasSuffix(text, pattern) {
-			return false
-		}
+	} else if !literalMatch(d.Match, entry.Description, d.Pattern, d.CaseSensitive) {
+		return false
 	}
 	amount := decimal.RequireFromString(entry.Amount)
 	if (d.Direction == "in" && !amount.IsPositive()) || (d.Direction == "out" && !amount.IsNegative()) {
@@ -110,7 +126,31 @@ func (d ruleDefinition) matches(entry entryData, source string) bool {
 }
 
 func (r transactionRule) result() *ruleResult {
-	return &ruleResult{ID: r.ID, Name: r.Definition.Name, Kind: r.Definition.Kind, Category: r.Definition.Category}
+	return &ruleResult{ID: r.ID, Name: r.Definition.Name, Kind: r.Definition.Kind, Category: r.Definition.Category, Tags: slices.Clone(r.Definition.Tags)}
+}
+
+// On a new transaction each field belongs to the earliest rule that sets
+// it. A continued match can still add tags and fill in the other fields.
+func (r *ruleResult) include(next transactionRule) {
+	d := next.Definition
+	contributed := false
+	if r.Kind == "" && d.Kind != "" {
+		r.Kind = d.Kind
+		contributed = true
+	}
+	if r.Category == "" && d.Category != "" {
+		r.Category = d.Category
+		contributed = true
+	}
+	for _, tag := range d.Tags {
+		if !slices.ContainsFunc(r.Tags, func(existing string) bool { return strings.EqualFold(existing, tag) }) {
+			r.Tags = append(r.Tags, tag)
+			contributed = true
+		}
+	}
+	if contributed {
+		r.Additional = append(r.Additional, ruleCredit{next.ID, d.Name})
+	}
 }
 
 func (e entryData) classified(rule *ruleResult, correction *classification) classification {
@@ -143,8 +183,14 @@ func (rules ruleSet) suggest(rows []importRow, source string) {
 		for _, rule := range rules {
 			d := rule.Definition
 			if d.Enabled && d.matches(row.Entry, source) && !d.conflicts(row.Entry) {
-				row.Rule = rule.result()
-				break
+				if row.Rule == nil {
+					row.Rule = rule.result()
+				} else {
+					row.Rule.include(rule)
+				}
+				if !d.Continue {
+					break
+				}
 			}
 		}
 	}
@@ -155,7 +201,7 @@ func (d ruleDefinition) conflicts(e entryData) bool {
 }
 
 func (s *scope) rules(accounts []string) (ruleSet, error) {
-	rows, err := s.tx.Query(s.ctx, `SELECT id::text,account_id::text,version,definition FROM pennyos.transaction_rules
+	rows, err := s.tx.Query(s.ctx, `SELECT id::text,account_id::text,version,definition,updated_at FROM pennyos.transaction_rules
 		WHERE workspace_id=$1::uuid AND account_id::text=ANY($2)
 		ORDER BY (definition->>'priority')::int,created_at,id`, s.workspace, accounts)
 	if err != nil {
@@ -165,7 +211,7 @@ func (s *scope) rules(accounts []string) (ruleSet, error) {
 	result := ruleSet{}
 	for rows.Next() {
 		var rule transactionRule
-		if err := rows.Scan(&rule.ID, &rule.AccountID, &rule.Version, &rule.Definition); err != nil {
+		if err := rows.Scan(&rule.ID, &rule.AccountID, &rule.Version, &rule.Definition, &rule.UpdatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, rule)
@@ -222,10 +268,13 @@ func saveRule(s *scope, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if input.Definition.Draft && input.ApplyToken != "" {
+		return nil, invalid("draft_rule")
+	}
 	rule := transactionRule{ID: chi.URLParam(r, "ruleId"), AccountID: a.ID, Definition: input.Definition}
 	if rule.ID == "" {
 		err = s.tx.QueryRow(s.ctx, `INSERT INTO pennyos.transaction_rules(workspace_id,account_id,definition)
-			VALUES ($1::uuid,$2::uuid,$3) RETURNING id::text,version`, s.workspace, a.ID, rule.Definition).Scan(&rule.ID, &rule.Version)
+			VALUES ($1::uuid,$2::uuid,$3) RETURNING id::text,version,updated_at`, s.workspace, a.ID, rule.Definition).Scan(&rule.ID, &rule.Version, &rule.UpdatedAt)
 	} else {
 		err = s.tx.QueryRow(s.ctx, `SELECT version FROM pennyos.transaction_rules
 			WHERE workspace_id=$1::uuid AND account_id=$2::uuid AND id::text=$3`, s.workspace, a.ID, rule.ID).Scan(&rule.Version)
@@ -235,9 +284,9 @@ func saveRule(s *scope, r *http.Request) (any, error) {
 		if rule.Version != input.Version {
 			return nil, conflict
 		}
-		err = s.tx.QueryRow(s.ctx, `UPDATE pennyos.transaction_rules SET definition=$1,version=version+1
-			WHERE workspace_id=$2::uuid AND account_id=$3::uuid AND id::text=$4 RETURNING version`,
-			rule.Definition, s.workspace, a.ID, rule.ID).Scan(&rule.Version)
+		err = s.tx.QueryRow(s.ctx, `UPDATE pennyos.transaction_rules SET definition=$1,version=version+1,updated_at=clock_timestamp()
+			WHERE workspace_id=$2::uuid AND account_id=$3::uuid AND id::text=$4 RETURNING version,updated_at`,
+			rule.Definition, s.workspace, a.ID, rule.ID).Scan(&rule.Version, &rule.UpdatedAt)
 	}
 	if err != nil {
 		return nil, err

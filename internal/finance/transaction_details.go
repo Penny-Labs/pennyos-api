@@ -16,9 +16,10 @@ type editableFields struct {
 
 type transactionDetails struct {
 	editableFields
-	Channel       string   `json:"channel,omitempty"`
-	Notes         string   `json:"notes,omitempty"`
-	Tags          []string `json:"tags,omitempty"`
+	Channel string `json:"channel,omitempty"`
+	Notes   string `json:"notes,omitempty"`
+	// An explicit empty list clears suggested tags. Omission follows the rule.
+	Tags          []string `json:"tags,omitzero"`
 	Pending       bool     `json:"pending,omitempty"`
 	Ignored       bool     `json:"ignored,omitempty"`
 	TaxDeductible bool     `json:"taxDeductible,omitempty"`
