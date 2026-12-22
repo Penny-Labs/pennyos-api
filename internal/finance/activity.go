@@ -52,6 +52,7 @@ type transaction struct {
 	Entry         entryData          `json:"entry"`
 	Details       transactionDetails `json:"details"`
 	DetailVersion int                `json:"detailVersion"`
+	ReviewKey     string             `json:"reviewKey"`
 	SourceValues  *editableFields    `json:"sourceValues,omitempty"`
 	Corrected     bool               `json:"corrected"`
 	Rule          *ruleResult        `json:"rule,omitempty"`
@@ -176,15 +177,17 @@ func (s *scope) activityFor(accounts []*account, from, through string, limit *in
 	return entries, rows.Err()
 }
 
-func (s *scope) activityRows(ids []string, from, through string, limit *int, offset int) (pgx.Rows, error) {
-	return s.tx.Query(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
+const currentActivity = `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
         COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result,t.details,t.detail_version
         FROM pennyos.activity t
         JOIN pennyos.account_sources src ON (src.workspace_id,src.account_id,src.id)=(t.workspace_id,t.account_id,t.source_id)
             AND 'activity'=ANY(src.fields)
         JOIN pennyos.activity_revisions r ON r.workspace_id=t.workspace_id
             AND r.entry_id=t.id AND r.revision=t.revision
-        WHERE t.workspace_id=$1::uuid AND t.account_id::text=ANY($2)
+        WHERE t.workspace_id=$1::uuid AND t.account_id::text=ANY($2)`
+
+func (s *scope) activityRows(ids []string, from, through string, limit *int, offset int) (pgx.Rows, error) {
+	return s.tx.Query(s.ctx, currentActivity+`
             AND COALESCE((t.details->>'date')::date,r.effective) BETWEEN $3::text::date AND $4::text::date
         ORDER BY COALESCE((t.details->>'date')::date,r.effective) DESC,r.observed_at DESC,t.id LIMIT $5 OFFSET $6`, s.workspace, ids, from, through, limit, offset)
 }
@@ -301,6 +304,7 @@ func scanTransaction(row pgx.Row) (transaction, error) {
 	}
 	e.Entry.classification = e.Entry.classified(e.Rule, correction)
 	e.Corrected = correction != nil
+	e.ReviewKey = e.reviewKey()
 	e.applyDetails()
 	return e, nil
 }
