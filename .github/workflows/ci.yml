@@ -201,21 +201,44 @@ jobs:
         if: steps.release.outputs.tag != ''
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           TESTED_IMAGE: ${{ needs.build.outputs.image }}
           IMAGE_TAG: ${{ steps.release.outputs.tag }}
           COMMIT_TAG: ${{ steps.release.outputs.commit_tag }}
         run: |
+          # GHCR sometimes reports "unknown blob" just after accepting a layer.
+          # Retry only that response and always reuse the image that passed e2e.
+          push_image() {
+            local delay main_commit log="$RUNNER_TEMP/pennyos-api-push.log"
+            for delay in 0 5 15; do
+              if (( delay )); then
+                printf 'Retrying the same image in %s seconds.\n' "$delay"
+                sleep "$delay"
+                if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+                  main_commit=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+                  if [[ "$GITHUB_SHA" != "$main_commit" ]]; then
+                    printf 'Skipping retry because main has advanced past %s\n' "$GITHUB_SHA"
+                    exit 0
+                  fi
+                fi
+              fi
+              if docker push "$1" 2>&1 | tee "$log"; then return 0; fi
+              grep -Fxq 'unknown blob' "$log" || return 1
+            done
+            return 1
+          }
+
           repository="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           image="$repository:$IMAGE_TAG"
           docker load --input "$RUNNER_TEMP/pennyos-api-image.tar"
           docker tag "$TESTED_IMAGE" "$image"
-          docker push "$image"
+          push_image "$image"
 
           digest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')
           if [[ -n "$COMMIT_TAG" ]]; then
             sha_image="$repository:$COMMIT_TAG"
             docker tag "$TESTED_IMAGE" "$sha_image"
-            docker push "$sha_image"
+            push_image "$sha_image"
             sha_digest=$(docker buildx imagetools inspect "$sha_image" --format '{{json .Manifest}}' | jq -er '.digest')
             if [[ "$digest" != "$sha_digest" ]]; then
               printf 'The version and commit image tags resolved to different digests\n' >&2
