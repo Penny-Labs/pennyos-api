@@ -111,6 +111,8 @@ These are suggestions. Review the amounts, dates and source entries before addin
 
 The schedule endpoint saves recurring items, savings targets and alert settings with the same per-selection isolation and version check as budgets. Savings progress can use a dated bank account balance or an amount entered by the user. No transfers are initiated.
 
+Set **Single expense from** in Alerts to check the last 30 UTC dates, including today. `GET /expense-alerts` returns the schedule version and just the qualifying expenses, newest first. The saved USD limit applies to the contributing portion of each purchase. A $90 purchase with $34.75 ignored reaches a $55.25 limit but stays below $55.26. Pending transactions, refunds, excluded accounts and other currencies stay out. Clearing the limit stops the expense check.
+
 The UI derives alerts from current local records. `GET /alert-state` and `PUT /alert-state` retain the signed-in user's choices for specific occurrences. A blank date dismisses an occurrence. A future date hides it until then. Restore it by removing its key from the versioned collection. A new occurrence can still appear.
 
 ### Personal credit score history
