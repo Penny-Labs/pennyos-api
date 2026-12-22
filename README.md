@@ -30,7 +30,7 @@ Before upgrading an app that holds records you want to keep, run `make app-backu
 
 `down` keeps the `pennyos-local_database` volume. Preserve its matching `.pennyos-local/app.env` file, which holds the two database passwords and encryption key. Keep this file private. Running `up` again reuses both. For a lost authenticator, see [recovery](#local-sign-in). The equivalent operator command in this stack is `./scripts/local-app.sh accounts reset tester@example.test`.
 
-For a private Kubernetes deployment, follow the [installation, verification and recovery guide](docs/deploy-and-test.md). Review the [Phase 1–6 verification results](docs/verification.md) for tested paths and limitations.
+For a private Kubernetes deployment, follow the [installation, verification and recovery guide](docs/deploy-and-test.md). Use the [local finance guide](https://github.com/Penny-Labs/pennyos-app/blob/main/docs/local-finance.md) to compare workflows. Review the [phase 1–6 verification results](docs/verification.md) for schema 16 upgrade rehearsals, local tests and limitations.
 
 ## Run locally
 

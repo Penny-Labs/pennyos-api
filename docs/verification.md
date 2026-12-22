@@ -1,8 +1,46 @@
-# Phase 1–6 verification
+# Local verification through phase 6
 
-The first private testing checkpoint joins the Go API, PostgreSQL and the [Nuxt UI](https://github.com/Penny-Labs/pennyos-app). These results are from local verification on December 21, 2026. All identities, accounts, connections and statements were disposable examples. No real institution or provider sandbox was used.
+PennyOS runs with a Go API, PostgreSQL and the [Nuxt UI](https://github.com/Penny-Labs/pennyos-app). The checks below used disposable identities, accounts and statements on December 21–22, 2026. No bank connection or provider credentials are needed. For a hands-on trial, follow the [local finance walkthrough](https://github.com/Penny-Labs/pennyos-app/blob/main/docs/local-finance.md).
 
-## What each phase adds
+## Current local checks on schema 16
+
+For local testing, pair [API daf2f0c](https://github.com/Penny-Labs/pennyos-api/commit/daf2f0c83c85ae5b0f89a36d1b42f4196692a74f) with [UI d607095](https://github.com/Penny-Labs/pennyos-app/commit/d607095054078e352a23bbc1650bf6205f048171). Before upgrading records you plan to keep, [back up the database and preserve its key](deploy-and-test.md#back-up-the-local-compose-app).
+
+| Check | Observed result |
+| --- | --- |
+| API on PostgreSQL 18.7 | `make integration-check` verified HTTP 503 before migration and 200 after, then exercised identity and finance with the restricted login. `go test -count=1 -race ./...`, `make check`, `make contract-check`, `go mod tidy -diff` and `golangci-lint run ./...` passed. |
+| UI checks | In the UI checkout, `yarn typecheck`, `yarn lint`, all 30 tests in `yarn test:unit` and 22 Chromium scenarios in `yarn test:e2e` passed. The last command uses a fixture API. |
+| [Production UI with the local API](https://github.com/Penny-Labs/pennyos-app#exercise-the-real-api-locally) | `yarn test:paired` passed 51 Chromium scenarios. `yarn test:paired --browser=webkit --grep-invert 'enroll, create and switch'` and the same command with `--browser=firefox` passed 50 each. The excluded journey uses a Chromium virtual passkey. |
+| Packaging | The locally built API image passed `make e2e-test`. Both Helm charts passed strict lint and rendering with default and example values. Both packaged successfully. |
+| Packaged pair | A local enrollment and MFA login worked with the API and database on an internal Docker network. Applying 684 purchases of $1.25 twice counted 684 purchases and $855 once. After the containers were removed and recreated with the same volume and key, the session, $350 balance, corrected category and review status survived. |
+| Local backup and restore | Two runs of `make app-backup` created different directories with mode 0700 and dumps with mode 0600. After shutdown, starting PostgreSQL alone made a backup possible without running migrations. Restoring to an empty database kept 684 purchases, 1,368 import rows and the category edit. The previous session, a pending sign-in, a draft upload and its raw data were absent. A fresh sign-in worked with the original authenticator and key. The source records stayed intact. |
+| Reports and downloads | A JSON export included all 687 matching transactions after adding a manual purchase and two dividends. Net worth was $650, including $320 in investments. The portfolio statement showed only investments. A 30-account print check spanned three pages with a known subtotal, an unconverted GBP balance and an unknown value. |
+| Browser accessibility and network | Automated axe-core WCAG 2.0 and 2.1 A and AA checks covered 36 screen and dialog states at 390 and 1440 CSS pixels. All 72 checks reported no violations or horizontal overflow. There were no page errors or off-site browser requests. The [local browser test](https://github.com/Penny-Labs/pennyos-app/blob/main/tests/local-only.live.ts) also blocks outside HTTP requests during chart and report use. |
+
+### Upgrading saved data
+
+Two rehearsals used fresh PostgreSQL 18.7 databases populated with the older application's integration suite. The checks compared row counts and checksums over all original columns before and after migration. Both ended on clean schema 16.
+
+- **9 to 16** started at `c1c35d3`. All 22 original tables matched, including 71 accounts, 76 sources, 1,746 transactions, 1,751 revisions, 99 imports and 5,293 import rows. Repeating `migrate up` left the ledger clean. Checks also covered the defaults for transaction details, removals, archived accounts, session persistence, plans and rule timestamps.
+- **15 to 16** started at `cf32094`. All 23 original tables matched, including 103 accounts, 1,938 transactions, 1,949 revisions, 135 imports, 5,495 import rows and 11 saved plans. No existing transaction became a removed entry.
+
+### Large statement at phone width
+
+Chromium at 390 CSS pixels opened a 6,277,958-byte UTF-16LE file with a byte order mark, pipe delimiters, CRLF line endings, quoted descriptions containing pipes and no transaction ID column. The [mapping and upload workflow](imports.md) sent 48 parts sequentially. The largest request body was 70,995 bytes. An error on line 50,002 blocked the import. Selecting a corrected file left no saved job, transaction or upload part from the failed attempt.
+
+The corrected file held 50,000 purchases of $1.25 and one of $223.45. The browser test classified entries by sign, set a category on the last page of the preview and applied the file twice. The replay reported 50,001 duplicates. The database held 50,001 transactions, 50,001 revisions, one correction and zero raw upload parts. Overview showed $62,723.45 of spending and the independent $350 balance.
+
+At `daf2f0c`, saving the second preview took 5.9 seconds after upload. Applying it took 4.9 seconds. The earlier replay repeatedly scanned the account index, reading over 19 million entries. Across both imports, the revised lookup read 100,026 entries from the index that includes the external ID and none from the account prefix index. These are local PostgreSQL index statistics and timings for this statement. The [regression test](../internal/finance/import_rows_test.go) checks account and source isolation when two records use the same ID.
+
+### Large local histories
+
+A local comparison used 50,000 USD purchases of $1.25 in one bank account and category. Each had a 160-character note and no movement reference. Both versions returned five recent entries and $62,500 of spending. The median sampled peak increase in Go heap allocation per Overview request fell from 110.3 MiB at `abe9b93` to 2.6 MiB at `2e78a1d`. Median time was about 2.1 seconds in both runs.
+
+The comparison sampled `runtime.MemStats.HeapAlloc` every 5 ms after a garbage collection for each of three requests per version. It measures the local Go test process, including response validation. It excludes PostgreSQL, file upload and browser memory. Total allocations over the request were higher than the live peak. The number of distinct categories and movement references still affects memory. See the [streaming coverage tests](../internal/finance/overview_activity_test.go).
+
+A second check at `512491d` added a $223.45 utility expense to 50,000 purchases on one date. The monthly summary returned $62,723.45 of spending, including $223.45 in bills, in 494 bytes of JSON. Exactly one expense met the $100 alert threshold. That response was 220 bytes. These are examples for those inputs. Detailed activity and the Transactions screen still load all transactions for the selected period to support filtering, sorting and exports. Narrow the dates or accounts when reviewing especially large histories.
+
+## Original phase coverage
 
 The commit IDs below identify the feature changes in their respective repositories. Later commits add regression checks, packaging and documentation.
 
@@ -30,13 +68,15 @@ The six pairs of roadmap issues contain 76 acceptance criteria. The table links 
 | 5 · [API](https://github.com/Penny-Labs/pennyos-api/issues/7) · [UI](https://github.com/Penny-Labs/pennyos-app/issues/7) | Follow both sides of a payment or owner movement. Verify that a later sale with basis cannot inflate income under an earlier correction. Check that old totals are hidden while corrections recalculate. | [Cash flow and debt](../internal/finance/cashflow_test.go), `activity.live.ts`, `overview.live.ts` |
 | 6 · [API](https://github.com/Penny-Labs/pennyos-api/issues/8) · [UI](https://github.com/Penny-Labs/pennyos-app/issues/8) | Follow imported and manual transactions to Overview and back to the spending records. Check the independent reported balance, portfolio, embedded debt, ownership, incomplete history and restored records. | [Overview](../internal/finance/overview_test.go), `imports.live.ts`, `overview.live.ts`, `restore.paired.ts` |
 
-### Upgrading an existing database
+### Earlier schema 8 to 9 upgrade
 
-The upgrade rehearsal started with the schema 8 API at `dbea549`. Running `make integration-check` against a fresh PostgreSQL 18.7 database supplied disposable records. After running the current API's `migrate up` against the same database, the ledger changed from 8 to 9 and remained clean. Counts and checksums of the complete rows matched before and after in 11 tables. These included 34 users, 45 workspaces, 63 accounts, 65 sources, 58 valuations, 5 position statements, 42 imports, 5,235 import rows, 1,740 transactions, 1,743 revisions and 4 rules.
+The upgrade rehearsal started with the schema 8 API at `dbea549`. Running `make integration-check` against a fresh PostgreSQL 18.7 database supplied disposable records. After running the schema 9 API's `migrate up` against the same database, the ledger changed from 8 to 9 and remained clean. Counts and checksums of the complete rows matched before and after in 11 tables. These included 34 users, 45 workspaces, 63 accounts, 65 sources, 58 valuations, 5 position statements, 42 imports, 5,235 import rows, 1,740 transactions, 1,743 revisions and 4 rules.
 
 Use the [upgrade and recovery instructions](deploy-and-test.md) before testing with a database you intend to keep. The integration suite requires its own disposable database.
 
-## Reproduce the checks
+## Reproduce the original phase checks
+
+The following counts describe the initial phase 1–6 checkpoint on December 21. Use the [schema 16 results](#current-local-checks-on-schema-16) above for the expanded local suite.
 
 Run API commands from this repository. For PostgreSQL tests use an empty, disposable database and the three [test settings](../README.md#build-and-check). Run the initial readiness test once per fresh database. Keep those settings exported for the race check. Database-backed cases can skip when their test URLs are absent.
 
@@ -85,7 +125,7 @@ These additional checks used disposable workspaces and the production builds.
 - **Categorization.** A second 684-row statement contained 76 transfers and 608 purchases. Two tested rules classified the transfers as savings and the purchases as dining. The result was $1,915.20 of spending at $3.15 per purchase, with no transactions left unclassified. Repeat imports preserved manual edits.
 - **Chart interaction.** Selecting a column and selecting a date in the table both opened the corresponding activity. A corrected statement supplied the latest price for that date. A missing holding left a gap. A change from $9,007,199,254,740,993.45 to $9,007,199,254,740,993.46 remained visible as one cent.
 
-## Scope of this checkpoint
+## Scope and limits
 
 Manual records and mapped statement files supply financial data. There is no bank synchronization, price feed, currency conversion, trading, invitation workflow or tax calculation. Each private workspace has one manager. The first reporting currency is USD. Dates, omitted values, unmatched movements and source coverage remain visible.
 
