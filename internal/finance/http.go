@@ -72,6 +72,7 @@ func Register(router chi.Router, access *identity.Service) {
 		handle("POST", "/accounts/{accountId}/archive", 200, archiveAccount)
 		handle("POST", "/accounts/{accountId}/restore", 200, restoreAccount)
 		handle("GET", "/accounts/{accountId}", 200, getAccount)
+		handle("GET", "/accounts/{accountId}/balance-check", 200, getBalanceCheck)
 		handle("PUT", "/accounts/{accountId}", 200, editAccount)
 		handle("POST", "/accounts/{accountId}/sources", 201, addSource)
 		handle("PUT", "/accounts/{accountId}/sources/{sourceId}", 200, verifySource)

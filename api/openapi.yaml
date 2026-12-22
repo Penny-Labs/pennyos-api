@@ -901,6 +901,29 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccountDetail" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/balance-check:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/AccountID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: getBalanceCheck
+      summary: Compare bank or card activity with recorded closing balances
+      description: Start after the opening observation and include the final date. Use posted amounts once per transaction, with personal edits. Payments reduce card debt. No valuations are written.
+      security: [{ session: [] }]
+      parameters:
+        - { name: opening, required: true, in: query, schema: { type: string, format: date } }
+        - { name: through, required: true, in: query, schema: { type: string, format: date } }
+        - { name: sourceId, in: query, description: Expected source for posted activity, schema: { type: string, format: uuid } }
+        - { name: omitIgnored, in: query, description: Leave out completely ignored transactions, schema: { type: boolean, default: false } }
+      responses:
+        "200":
+          description: The recorded closing balance and difference are null if the exact date is unavailable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BalanceCheck" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/valuations:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -2030,6 +2053,24 @@ components:
         mode: { type: string, enum: [actual, fixture] }
         views: { type: array, items: { type: string } }
         accountIds: { type: array, items: { type: string, format: uuid } }
+    BalanceCheck:
+      type: object
+      required: [opening, from, through, openingBalance, closingBalance, moneyIn, moneyOut, expected, difference, posted, pending, ignored, edited, unreviewed]
+      properties:
+        opening: { type: string, format: date }
+        from: { type: string, format: date }
+        through: { type: string, format: date }
+        openingBalance: { type: string }
+        closingBalance: { $ref: "#/components/schemas/Cash" }
+        moneyIn: { type: string }
+        moneyOut: { type: string }
+        expected: { type: string }
+        difference: { $ref: "#/components/schemas/Cash", description: Reported balance minus expected balance }
+        posted: { type: integer }
+        pending: { type: integer }
+        ignored: { type: integer }
+        edited: { type: integer }
+        unreviewed: { type: integer }
     BudgetHistory:
       type: object
       required: [period, months, categories, income, spending, uncertain, ignored, pending]
