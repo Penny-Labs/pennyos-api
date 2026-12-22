@@ -83,7 +83,9 @@ You can correct a displayed name, posting date or amount, add notes, record a pa
 
 Pending and ignored rows remain searchable and exportable. They contribute nothing to cash flow, movement matching or debt payments. When both flags apply, the report counts the row as ignored. The tax-deductible flag is a personal label and has no effect on calculations. Account exclusions and unsupported currencies still take precedence.
 
-Use `GET /overview` to add cash flow to the balance sheet. The API reads the selected activity one row at a time and keeps the five latest rows for display. Totals and categories use the whole period. A recent transfer can match a much older row in the same selection. The amount of memory needed for grouping depends on the number of categories and distinct movement references.
+Use `GET /overview` to add cash flow to the balance sheet. The API reads the selected activity one row at a time and keeps the five latest rows for display. Totals, categories and `cashFlowHistory` use the whole period. A recent transfer can match a much older row in the same selection. The amount of memory needed for grouping depends on the number of categories and distinct movement references.
+
+Each history point gives inclusive `from` and `through` dates, income and spending. The API returns daily values for up to 62 days, monthly values for longer ranges through 60 calendar months, then yearly values. Very long selections combine years to keep the series bounded. Empty intervals show zero recorded activity. Refunds reduce spending in the interval when posted. Adding each column across the chart yields the corresponding total in `flow`.
 
 `GET /activity` returns every detailed row in the selection for inspection and export. Limit the dates or accounts when you only need a subset. When saving details, send the revision and detail version that you reviewed. An HTTP 409 means another edit or an import has changed the record. Reload before retrying.
 

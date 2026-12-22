@@ -37,6 +37,8 @@ Save both Git revisions, both registry digests, Helm values and the matching dat
 
 Use a private cluster and trusted internal network. The example uses `http://localhost:3000` through a port-forward. For a [UI Gateway](https://github.com/Penny-Labs/pennyos-app/blob/main/chart/README.md#route-through-a-gateway), terminate TLS there, set `auth.origin` to the exact HTTPS address including any nonstandard port and omit paths or trailing slashes. Keep the API HTTPRoute disabled. Route the browser to the UI, including `/api/*`. The UI proxies sign-in, sessions and financial requests. Keep request bodies, cookies, setup tokens, query strings and database URLs out of access logs.
 
+Only the API needs optional outbound access for [bank icons](financial-records.md#bank-icons). With DNS and HTTPS access it can request a public icon directly from a recognized institution. If you keep the API isolated, the UI shows initials and the local finance tools still work. Leave caching disabled for these authenticated responses.
+
 ## Prepare PostgreSQL and secrets
 
 Use a dedicated PostgreSQL database. The local checks used PostgreSQL 18.7. Prepare these protected files outside both checkouts. The example uses `$PRIVATE_DIR` for their directory. Store single values with no trailing newline.

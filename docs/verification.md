@@ -4,12 +4,27 @@ PennyOS runs with a Go API, PostgreSQL and the [Nuxt UI](https://github.com/Penn
 
 ## Current builds for local testing
 
-Use [API 7325df9](https://github.com/Penny-Labs/pennyos-api/commit/7325df902c4ae90c46665dbe1eb25fb740c5ad71) and [UI 1946224](https://github.com/Penny-Labs/pennyos-app/commit/194622407c9707e6bf8d66dd393630a7314f33b1) to [search for a bank, enter one manually and see account icons](https://github.com/Penny-Labs/pennyos-app/blob/main/docs/first-workspace.md#distinguish-accounts-at-different-banks). [Back up your local database and preserve its key](deploy-and-test.md#back-up-the-local-compose-app) before upgrading. For a [private Helm installation](deploy-and-test.md#choose-the-builds-and-browser-address), use the images published by [API CI](https://github.com/Penny-Labs/pennyos-api/actions/runs/50992549262) and [UI CI](https://github.com/Penny-Labs/pennyos-app/actions/runs/51002077196).
+Use [API 70237a0](https://github.com/Penny-Labs/pennyos-api/commit/70237a0f27cb5cc1f5db2cd3e868626cc2a53da7) and [UI e410f9c](https://github.com/Penny-Labs/pennyos-app/commit/e410f9ca09c3100800db9763876a6fc220a1146a) for the [dashboard walkthrough](https://github.com/Penny-Labs/pennyos-app/blob/main/docs/first-workspace.md#read-the-charts) and [website icons](financial-records.md#bank-icons). These builds use schema 17. [Back up your local database and preserve its key](deploy-and-test.md#back-up-the-local-compose-app) before upgrading.
+
+For a [private Helm installation](deploy-and-test.md#choose-the-builds-and-browser-address), use the images published by [API CI](https://github.com/Penny-Labs/pennyos-api/actions/runs/51007971085) and [UI CI](https://github.com/Penny-Labs/pennyos-app/actions/runs/51013462965). Both digests were checked in the registry and rendered in the installation examples. Both charts passed strict linting and packaging.
 
 ```sh
-API_DIGEST=sha256:79a191076681afbfb279ad2c28efe644b8e6e3418687e31d3e7726ba4b9243eb
-UI_DIGEST=sha256:c540bc58d5a4762ea0f810c3645ea59ff443cfc0a225fb1fc0c8f5cdcf3d8df4
+API_DIGEST=sha256:89074a021316429a52f56c26d60bc83c6814b830de5f1f833511195e519a1f38
+UI_DIGEST=sha256:e0f914aa2ad1b8502ab65999ae60ee93d273cfe8316b4ce9fbab2bca624a4370
 ```
+
+### Dashboard and bank checks
+
+- The UI passed type checking, lint, 45 unit tests and 24 fixture-based browser tests. The production UI passed 60 Chromium scenarios against the Go API and disposable PostgreSQL 18.7 databases. They included a backup restored into a second database, followed by sign-in with the original authenticator.
+- [Applying 684 purchases twice](https://github.com/Penny-Labs/pennyos-app/blob/e410f9ca09c3100800db9763876a6fc220a1146a/tests/timeline.live.ts) left 684 purchases of $1.25. Overview, categories and both Sankey diagrams accounted for $855. Selecting an interval preserved the account filter. Selecting an earlier period’s amount in Insights preserved the dates and bill exclusions.
+- An active 20-day plan with $75.34 spent after refunds on day ten showed $150.68 projected against a $200 target. The actual series stopped on day ten. The full target disappeared when the user selected a subset of accounts or excluded bills.
+- WebKit and Firefox each passed three runs of both offline demo scenarios. Automated axe-core checks found no WCAG 2.0 or 2.1 A or AA violations in 14 dashboard views at 390 and 1440 CSS pixels. The dashboard checks also included 320-pixel layouts.
+- The opt-in API test retrieved public icons from Chase, Wells Fargo, Bank of America and 1st Bank of Sea Isle City. In Chromium, two accounts named “Checking” displayed the correct Chase and Wells Fargo icons through the signed-in UI. Their responses had `Cache-Control: no-store`. An unauthenticated request returned 401. A missing directory ID returned 404.
+- The API passed build, vet, unit, race, database integration, contract and lint checks. The [timeline contract](reports.md) limits the number of plotted intervals while counting the full selection.
+
+## Earlier bank-name checks on schema 17
+
+The following checks used [API 7325df9](https://github.com/Penny-Labs/pennyos-api/commit/7325df902c4ae90c46665dbe1eb25fb740c5ad71) and [UI 1946224](https://github.com/Penny-Labs/pennyos-app/commit/194622407c9707e6bf8d66dd393630a7314f33b1). That UI bundled bank artwork. Current builds fetch available icons from the institution and fall back to initials.
 
 ### Upgrading accounts from schema 16
 
@@ -17,7 +32,7 @@ A local Compose installation at API `006d0a0` and UI `a2702c3` had two accounts 
 
 Selecting Wells Fargo and Chase in the account editor preserved both balances, the import and the rule. Importing the original purchase again counted a duplicate at Wells Fargo and a new purchase at Chase. Only the Wells Fargo purchase received the rule’s category. After restarting the app, we opened both purchases. Each showed the correct bank and logo even though the descriptions and amounts matched.
 
-### Testing the new builds
+### Testing the original bank picker
 
 - The API passed `make integration-check` on PostgreSQL 18.7, `go test -count=1 -race ./...`, `make check`, `make contract-check`, `go mod tidy -diff` and `golangci-lint run ./...`.
 - The UI passed type checking, lint, 34 unit tests and 24 fixture-based browser tests. The production UI passed 55 Chromium scenarios against the local API. Firefox and WebKit each passed eight scenarios covering the [bank picker](https://github.com/Penny-Labs/pennyos-app/blob/194622407c9707e6bf8d66dd393630a7314f33b1/tests/institutions.live.ts), manual expenses, recurring bills, savings goals and portfolio accounts.
