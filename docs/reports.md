@@ -49,6 +49,12 @@ Request `GET /overview` with the same filters. The response includes the activit
 
 Each measure reports its expected and known account counts, unconverted currency count, stale count and range of effective dates. `value` requires at least one eligible account and complete coverage. `knownValue` is the USD subtotal of available observations, or null when none are known. A zero observation counts. A stale observation still contributes with its date. Different dates can contribute to this current estimate. A missing statement, missing market value, absent exchange rate or unknown stake is never assigned a zero.
 
+### Compare holdings to a target mix
+
+`GET /portfolio-targets` reads the desired USD allocation for this workspace, data mode and set of financial views. It covers the full set of included USD investment accounts in those views. Changing report dates or narrowing the account filter leaves the plan alone.
+
+Use `PUT /portfolio-targets` with the current `version` and a `targets` array. Each entry has a unique `symbol` and positive `percent` string with at most two decimal places. Percentages must total 100. A target can refer to a symbol without a current position. Use `CASH` for cash held inside an investment account. An empty array clears the mix. A stale version returns HTTP 409. This changes only the plan. Positions, account balances and activity stay untouched.
+
 ### History and changes
 
 Activity, portfolio and net worth charts have table views with the exact values. In **Portfolio**, select a symbol to see unit prices derived from the latest holdings statement on each observed date. PennyOS divides position value by quantity and rounds the result to cents. A missing value or holding leaves a gap. These are recorded estimates. PennyOS does not request a live price or infer trades between statements.

@@ -1621,6 +1621,39 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Business" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/portfolio-targets:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: getPortfolioTargets
+      summary: Read the target mix for USD investments in the selected financial views
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Saved percentages, empty until a mix is saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PortfolioTargets" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: savePortfolioTargets
+      summary: Replace or clear the target mix without modifying holdings or placing trades
+      description: Send the current version. A stale version returns HTTP 409.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PortfolioTargets" }
+      responses:
+        "200":
+          description: Updated mix and version
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PortfolioTargets" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/budget-history:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -2075,6 +2108,22 @@ components:
         ignored: { type: integer }
         edited: { type: integer }
         unreviewed: { type: integer }
+    PortfolioTargets:
+      type: object
+      additionalProperties: false
+      required: [version, targets]
+      properties:
+        version: { type: integer, minimum: 0 }
+        targets:
+          type: array
+          description: Positive percentages for unique symbols adding to exactly 100. An empty array clears the plan.
+          items:
+            type: object
+            additionalProperties: false
+            required: [symbol, percent]
+            properties:
+              symbol: { type: string, minLength: 1, maxLength: 32 }
+              percent: { type: string, pattern: '^[0-9]{1,16}([.][0-9]{1,2})?$' }
     BudgetHistory:
       type: object
       required: [period, months, categories, income, spending, uncertain, ignored, pending]
