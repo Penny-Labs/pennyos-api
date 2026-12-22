@@ -13,6 +13,8 @@ For a private test, place the two checkouts side by side as `pennyos-api` and `p
 
 Open [PennyOS](http://localhost:3000), choose **Set up account** and enter the one-time token from the second command. Choose a workspace name and password, enroll your authenticator, save the recovery codes privately and wait for the next code before signing in. Then [try the example statement](https://github.com/Penny-Labs/pennyos-app/blob/main/docs/first-workspace.md).
 
+For a quick tour without enrollment, open [the demo](http://localhost:3000/demo). Its fictional changes disappear on reload. To exercise the database and backup paths, sign in and use **Sample records**. Choose **My records** when you are ready to enter your own data.
+
 The `pennyos-local` Compose project builds both images from source, configures PostgreSQL, applies migrations and waits for UI-to-API readiness. Only the UI port is published, on loopback. Set `PENNYOS_APP_PORT` before starting to change the port. Keep the browser hostname `localhost`. The API-only setup below uses a separate database.
 
 If you have Make installed, these shortcuts run the same script from the API checkout.
@@ -99,7 +101,7 @@ Credential and protected connection changes require a verified passkey or passwo
 
 Use the [CSV import guide](docs/imports.md) to map a bank or card export, categorize transactions and check for duplicates before applying. [Transaction rules](docs/imports.md#transaction-rules) can handle recurring descriptions. Large statements upload in parts and apply as one transaction. Try the [sample bank export](docs/examples/statement.csv) with a USD sample account.
 
-The [financial records guide](docs/financial-records.md) explains account types, exact amounts, sources and dated statements. The [reports guide](docs/reports.md) covers cash flow, debt, portfolio, net worth and the treatment of incomplete history. The [HTTP contract](api/openapi.yaml) lists request and response fields.
+The [financial records guide](docs/financial-records.md) explains account types, exact amounts, sources and dated statements. [Compare posted activity](docs/reports.md#compare-a-bank-or-card-statement) to a closing balance or [split a purchase](docs/reports.md#review-transactions) to see how much belongs in each budget. The [reports guide](docs/reports.md) covers cash flow, debt, portfolio, net worth and the treatment of incomplete history. The [HTTP contract](api/openapi.yaml) lists request and response fields.
 
 ## Named workspaces
 
@@ -124,7 +126,7 @@ make run
 
 For a retained database, reuse its saved encryption key. `make start` stores its generated key in `.pennyos-local/secret-key`. Preserve the key with the database backup so existing authenticator secrets and fixture credentials can be read after restore. Set the database URLs and key through the process environment or a protected `.env` file. A migration or role setup command needs its own owner URL. The API process uses only the restricted URL. PostgreSQL roles are shared by databases on the same cluster. Use the existing role password when provisioning another database on that cluster.
 
-Both health endpoints return `text/plain; charset=utf-8`. `/readyz` returns HTTP `200` when the key is configured, the restricted login can connect, and the schema has a clean migration ledger at version 11 or later. It returns `503` otherwise. The database check times out after two seconds.
+Both health endpoints return `text/plain; charset=utf-8`. `/readyz` returns HTTP `200` when the key is configured, the restricted login can connect, and the schema has a clean migration ledger at version 15 or later. It returns `503` otherwise. The database check times out after two seconds.
 
 ### Apply changes and recover
 
