@@ -23,6 +23,7 @@ type importRow struct {
 	Correction    *classification `json:"correction,omitempty"`
 	TransactionID string          `json:"transactionId,omitempty"`
 	Current       *classification `json:"current,omitempty"`
+	Split         *splitPlan      `json:"split,omitempty"`
 }
 
 type counts struct {
@@ -93,7 +94,7 @@ func (s *scope) plan(accountID, src string, rows []importRow) error {
 	// Look up each current revision by its full key. An unconstrained join
 	// can scan a freshly imported account once per batch before PostgreSQL
 	// has statistics for it.
-	existing, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.revision,t.correction IS NOT NULL,r.data,t.details ? 'tags'
+	existing, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.revision,t.correction IS NOT NULL OR t.split_plan IS NOT NULL,r.data,t.details ? 'tags'
         FROM pennyos.activity t
         CROSS JOIN LATERAL (
             SELECT data FROM pennyos.activity_revisions

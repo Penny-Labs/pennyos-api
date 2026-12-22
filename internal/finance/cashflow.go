@@ -118,13 +118,13 @@ func summarizeActivity(p selection, entries []transaction) activityReport {
 			src.First = e.Entry.Date
 		}
 		src.Latest = max(src.Latest, e.Entry.Date)
-		if !e.Details.Ignored && !e.Details.Pending && (e.Entry.Kind == "loan_payment" || e.Entry.Kind == "card_payment") {
+		if e.Split == nil && !e.Details.Ignored && !e.Details.Pending && (e.Entry.Kind == "loan_payment" || e.Entry.Kind == "card_payment") {
 			payments[e.AccountID] = append(payments[e.AccountID], e.ID)
 		}
 		rec := flowRecord{transaction: e, Treatment: src.Omitted}
 		switch {
 		case src.Omitted != "":
-		case e.Details.Ignored:
+		case e.Details.Ignored || e.Split.allIgnored():
 			rec.Treatment = "ignored"
 			r.Totals.Ignored++
 		case e.Details.Pending:
@@ -156,6 +156,21 @@ func summarizeActivity(p selection, entries []transaction) activityReport {
 func (r *flowRecord) classify() {
 	e := r.Entry
 	r.Treatment = "uncertain"
+	if p := r.Split; p != nil {
+		if p.NeedsReview {
+			return
+		}
+		r.Treatment = "spending"
+		if p.Kind != "expense" && p.Kind != "refund" {
+			r.Treatment = "income"
+		}
+		sum := decimal.Zero
+		for _, amount := range p.contributions() {
+			sum = sum.Add(amount)
+		}
+		r.Contribution = money(sum)
+		return
+	}
 	// A reimport can add a sale basis after the user classified the
 	// earlier record. Preserve their edit, but do not count conflicting
 	// proceeds as ordinary income until they review the sale.
@@ -238,9 +253,18 @@ func (r *activityReport) summarizeCategories() {
 			} else {
 				totals.SpendingCount++
 			}
-			key := group{line.Treatment, line.Entry.Category}
-			categories[key] = categories[key].Add(amount)
-			counts[key]++
+			add := func(name string, n decimal.Decimal) {
+				key := group{line.Treatment, name}
+				categories[key] = categories[key].Add(n)
+				counts[key]++
+			}
+			if line.Split == nil {
+				add(line.Entry.Category, amount)
+			} else {
+				for name, n := range line.Split.contributions() {
+					add(name, n)
+				}
+			}
 		case "proceeds":
 			if line.Gain == nil {
 				totals.UnknownBasis++

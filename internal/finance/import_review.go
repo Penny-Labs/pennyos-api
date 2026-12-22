@@ -52,7 +52,7 @@ func (s *scope) attachActivity(job importJob) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.id::text,r.data,t.rule_result,t.correction
+	rows, err := s.tx.Query(s.ctx, `SELECT t.external_id,t.id::text,r.data,t.rule_result,t.correction,t.split_plan,coalesce(t.details->>'amount','')
 		FROM pennyos.activity t JOIN pennyos.account_sources s
 		  ON (s.workspace_id,s.account_id,s.id)=(t.workspace_id,t.account_id,t.source_id)
 		JOIN pennyos.activity_revisions r
@@ -64,16 +64,28 @@ func (s *scope) attachActivity(job importJob) error {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var externalID, id string
+		var externalID, id, amount string
+		var split *splitPlan
 		var entry entryData
 		var correction *classification
 		var rule *ruleResult
-		if err := rows.Scan(&externalID, &id, &entry, &rule, &correction); err != nil {
+		if err := rows.Scan(&externalID, &id, &entry, &rule, &correction, &split, &amount); err != nil {
 			return err
 		}
 		row := &job.Rows[index[externalID]]
 		current := entry.classified(rule, correction)
 		row.Current = &current
+		if split != nil {
+			if job.Status == "preview" && row.Action == "update" {
+				entry = row.Entry
+			}
+			if amount != "" {
+				entry.Amount = amount
+			}
+			entry.classification = entry.classified(rule, correction)
+			split.review(entry)
+			row.Split = split
+		}
 		if job.Status == "applied" {
 			row.TransactionID = id
 		}
@@ -101,7 +113,7 @@ func (s *scope) filteredRows(job *importJob, filter string, offset, limit int) e
 		SELECT d.position,d.decision->>'action' AS action,
 			CASE WHEN t.id IS NULL THEN d.decision->'correction' ELSE t.correction END AS correction,
 			CASE WHEN t.id IS NULL THEN d.decision->'rule' ELSE t.rule_result END AS rule,
-			COALESCE(r.data,d.decision->'entry') AS entry
+			COALESCE(r.data,d.decision->'entry') AS entry,t.split_plan IS NOT NULL AS split
 		FROM decisions d
 		LEFT JOIN pennyos.activity t ON t.workspace_id=$1::uuid AND t.account_id=$4::uuid AND t.source_id=$5::uuid
 			AND t.external_id=d.decision->'entry'->>'externalId'
@@ -113,7 +125,7 @@ func (s *scope) filteredRows(job *importJob, filter string, offset, limit int) e
 		SELECT position FROM classified WHERE CASE $7::text
 			WHEN 'duplicates' THEN action='duplicate'
 			WHEN 'unclassified' THEN COALESCE(correction->>'kind',NULLIF(rule->>'kind',''),entry->>'kind')='unclassified'
-			WHEN 'uncategorized' THEN COALESCE(correction->>'category',NULLIF(rule->>'category',''),entry->>'category')=''
+			WHEN 'uncategorized' THEN NOT split AND COALESCE(correction->>'category',NULLIF(rule->>'category',''),entry->>'category')=''
 		END
 	)
 	SELECT count(*),ARRAY(SELECT position FROM matches ORDER BY position OFFSET $8 LIMIT $9) FROM matches`

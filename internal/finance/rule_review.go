@@ -151,7 +151,7 @@ func (s *scope) reviewDraft(job importJob, review *ruleReview) error {
 // scan without loading the account history into memory or skipping rows.
 func (s *scope) reviewActivity(accountID, sourceID, importID string, review *ruleReview) error {
 	_, err := s.tx.Exec(s.ctx, `DECLARE rule_entries NO SCROLL CURSOR FOR
-		SELECT t.id::text,r.data,t.correction,t.rule_result,r.import_id IS NOT NULL,t.details ? 'tags'
+		SELECT t.id::text,r.data,t.correction IS NOT NULL OR t.split_plan IS NOT NULL,t.rule_result,r.import_id IS NOT NULL,t.details ? 'tags'
 		FROM pennyos.activity t JOIN pennyos.activity_revisions r
 		  ON (t.workspace_id,t.id,t.revision)=(r.workspace_id,r.entry_id,r.revision)
 		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid
@@ -195,17 +195,16 @@ func (r *ruleReview) activityMatches(rows pgx.Rows) (map[string]*ruleResult, int
 	for rows.Next() {
 		var id string
 		var e entryData
-		var correction *classification
 		var rule *ruleResult
-		var imported, manualTags bool
-		if err := rows.Scan(&id, &e, &correction, &rule, &imported, &manualTags); err != nil {
+		var imported, manualTags, protected bool
+		if err := rows.Scan(&id, &e, &protected, &rule, &imported, &manualTags); err != nil {
 			return nil, 0, err
 		}
 		source := "manual"
 		if imported {
 			source = "import"
 		}
-		if next := r.consider(id, e, source, rule, correction != nil, manualTags); next != nil {
+		if next := r.consider(id, e, source, rule, protected, manualTags); next != nil {
 			updates[id] = next
 		}
 		count++

@@ -102,6 +102,9 @@ func editTransactionDetails(s *scope, r *http.Request) (any, error) {
 	if e.Revision != input.Revision || e.DetailVersion != *input.DetailVersion {
 		return nil, &problem{http.StatusConflict, "transaction_changed"}
 	}
+	if e.Split != nil && input.Details.Amount != e.Details.Amount {
+		return nil, invalid("split_in_use")
+	}
 	_, err = s.tx.Exec(s.ctx, `UPDATE pennyos.activity SET details=$1, detail_version=detail_version+1
 		WHERE workspace_id=$2::uuid AND id=$3::uuid`, input.Details, s.workspace, e.ID)
 	if err != nil {

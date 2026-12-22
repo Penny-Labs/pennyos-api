@@ -1088,6 +1088,38 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Transaction" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/transactions/{entryId}/splits:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/EntryID"
+    put:
+      operationId: editTransactionSplits
+      summary: Allocate one expense, refund or income entry across categories
+      description: Send two or more positive parts totaling the absolute value of the transaction, or an empty array to remove the split. Ignored parts remain visible but do not count toward reports. A stale review key returns 409.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reviewKey, parts]
+              additionalProperties: false
+              properties:
+                reviewKey: { type: string, pattern: '^[0-9a-f]{32}$' }
+                parts:
+                  type: array
+                  items: { $ref: "#/components/schemas/SplitPart" }
+                  anyOf: [{ maxItems: 0 }, { minItems: 2 }]
+      responses:
+        "200":
+          description: Updated transaction with unchanged source history
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transaction" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/transactions/{entryId}/details:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -2281,6 +2313,23 @@ components:
               model: { type: string, minLength: 1, maxLength: 80 }
               date: { type: string, format: date }
               score: { type: integer, minimum: 1, maximum: 9999 }
+    SplitPart:
+      type: object
+      required: [category, amount]
+      additionalProperties: false
+      properties:
+        category: { type: string, minLength: 1, maxLength: 80 }
+        amount: { $ref: "#/components/schemas/PlanMoney" }
+        notes: { type: string, maxLength: 1000 }
+        ignored: { type: boolean }
+    SplitPlan:
+      type: object
+      required: [kind, amount, parts]
+      properties:
+        kind: { type: string, enum: [income, expense, refund, interest, dividend] }
+        amount: { type: string, description: Signed amount at the time of allocation. }
+        parts: { type: array, minItems: 2, items: { $ref: "#/components/schemas/SplitPart" } }
+        needsReview: { type: boolean, description: A changed amount or classification needs a new allocation before the transaction counts toward cash flow. }
     TransactionDetails:
       type: object
       additionalProperties: false
@@ -2300,6 +2349,7 @@ components:
       properties:
         reviewKey: { type: string, pattern: '^[0-9a-f]{32}$', description: Opaque concurrency key for batch edits. }
         recurringMatch: { type: string, description: Merchant matching key on eligible transaction details. Use with the same account and direction when creating a schedule. }
+        split: { $ref: "#/components/schemas/SplitPlan" }
         detailVersion: { type: integer, minimum: 0 }
         details: { $ref: "#/components/schemas/TransactionDetails" }
         sourceValues:
@@ -2463,6 +2513,7 @@ components:
               correction: { $ref: "#/components/schemas/Classification" }
               rule: { $ref: "#/components/schemas/RuleResult" }
               current: { $ref: "#/components/schemas/Classification" }
+              split: { $ref: "#/components/schemas/SplitPlan" }
               transactionId: { type: string, format: uuid }
     RecordID:
       type: object

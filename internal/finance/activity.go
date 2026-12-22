@@ -43,6 +43,7 @@ type revision struct {
 }
 
 type transaction struct {
+	Split          *splitPlan         `json:"split,omitempty"`
 	ID             string             `json:"id"`
 	AccountID      string             `json:"accountId"`
 	SourceID       string             `json:"sourceId"`
@@ -130,8 +131,9 @@ const writeEntries = `WITH batch AS (
     INSERT INTO pennyos.activity(workspace_id,account_id,source_id,external_id,correction,rule_result)
         SELECT $1::uuid,$2::uuid,$3::uuid,external_id,correction,rule_result FROM batch
     ON CONFLICT (workspace_id,account_id,source_id,external_id)
-        DO UPDATE SET revision=activity.revision+1,correction=COALESCE(activity.correction,excluded.correction),
-            rule_result=CASE WHEN activity.correction IS NOT NULL THEN activity.rule_result ELSE excluded.rule_result END
+        DO UPDATE SET revision=activity.revision+1,
+            correction=CASE WHEN activity.split_plan IS NULL THEN COALESCE(activity.correction,excluded.correction) ELSE activity.correction END,
+            rule_result=CASE WHEN activity.correction IS NOT NULL OR activity.split_plan IS NOT NULL THEN activity.rule_result ELSE excluded.rule_result END
     RETURNING id,revision,external_id
 )
 INSERT INTO pennyos.activity_revisions(workspace_id,account_id,source_id,entry_id,revision,
@@ -179,7 +181,7 @@ func (s *scope) activityFor(accounts []*account, from, through string, limit *in
 }
 
 const currentActivity = `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
-        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result,t.details,t.detail_version
+        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result,t.details,t.detail_version,t.split_plan
         FROM pennyos.activity t
         JOIN pennyos.account_sources src ON (src.workspace_id,src.account_id,src.id)=(t.workspace_id,t.account_id,t.source_id)
             AND 'activity'=ANY(src.fields)
@@ -246,6 +248,9 @@ func accountCategories(s *scope, r *http.Request) (any, error) {
 		SELECT COALESCE(t.correction->>'category', NULLIF(t.rule_result->>'category',''), r.data->>'category') AS category
 		FROM pennyos.activity t JOIN pennyos.activity_revisions r
 			ON (r.workspace_id,r.entry_id,r.revision)=(t.workspace_id,t.id,t.revision)
+		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid
+		UNION ALL
+		SELECT part->>'category' FROM pennyos.activity t CROSS JOIN LATERAL jsonb_array_elements(t.split_plan->'parts') part
 		WHERE t.workspace_id=$1::uuid AND t.account_id=$2::uuid AND t.source_id=$3::uuid
 		UNION ALL
 		SELECT definition->>'category' FROM pennyos.transaction_rules WHERE workspace_id=$1::uuid AND account_id=$2::uuid
@@ -316,7 +321,7 @@ func scanTransaction(row pgx.Row) (transaction, error) {
 	var e transaction
 	var correction *classification
 	err := row.Scan(&e.ID, &e.AccountID, &e.SourceID, &e.Revision, &e.ImportID, &e.ObservedAt, &e.Entry,
-		&correction, &e.Rule, &e.Details, &e.DetailVersion)
+		&correction, &e.Rule, &e.Details, &e.DetailVersion, &e.Split)
 	if err != nil {
 		return e, err
 	}
@@ -324,12 +329,15 @@ func scanTransaction(row pgx.Row) (transaction, error) {
 	e.Corrected = correction != nil
 	e.ReviewKey = e.reviewKey()
 	e.applyDetails()
+	if p := e.Split; p != nil {
+		p.review(e.Entry)
+	}
 	return e, nil
 }
 
 func (s *scope) transaction(id string) (transaction, error) {
 	e, err := scanTransaction(s.tx.QueryRow(s.ctx, `SELECT t.id::text,t.account_id::text,t.source_id::text,t.revision,
-        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result,t.details,t.detail_version
+        COALESCE(r.import_id::text,''),r.observed_at,r.data,t.correction,t.rule_result,t.details,t.detail_version,t.split_plan
         FROM pennyos.activity t JOIN pennyos.activity_revisions r
         ON r.workspace_id=t.workspace_id AND r.entry_id=t.id AND r.revision=t.revision
         WHERE t.workspace_id=$1::uuid AND t.id::text=$2`, s.workspace, id))
@@ -391,6 +399,9 @@ func correctTransaction(s *scope, r *http.Request) (any, error) {
 	}
 	if input.Previous != nil && *input.Previous != (reviewedClassification{e.Entry.classification, e.Revision, e.Corrected}) {
 		return nil, &problem{http.StatusConflict, "transaction_changed"}
+	}
+	if e.Split != nil {
+		return nil, invalid("split_in_use")
 	}
 	if c := input.Correction; c != nil && (c.normalize() != "" || e.Entry.Basis != nil && c.Kind != "sale") {
 		return nil, invalid("invalid_classification")

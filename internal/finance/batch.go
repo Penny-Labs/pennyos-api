@@ -94,6 +94,9 @@ type batchUpdate struct {
 func (b batchChanges) apply(e transaction) (batchUpdate, error) {
 	var change batchUpdate
 	if b.Kind != nil || b.Category != nil {
+		if e.Split != nil {
+			return change, invalid("split_in_use")
+		}
 		c := e.Entry.classification
 		if b.Kind != nil {
 			c.Kind = *b.Kind
