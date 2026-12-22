@@ -2,6 +2,26 @@
 
 Use [the Docker quick start](../README.md#start-the-whole-app-with-docker) for a single-machine trial. This guide covers the two Helm releases, a separate PostgreSQL database and a recovery rehearsal. Start with fictional data. The supported inputs are manual entries and the [documented CSV](imports.md). Each workspace has one manager. No institution, trading or external identity credentials are needed.
 
+## Back up the local Compose app
+
+For the full stack started by `make app-up`, run `make app-backup` from the API checkout before upgrading. This reads the running `pennyos-local` database without stopping the app. Each run creates a new private directory under `.pennyos-local/backups/`. The command checks that PostgreSQL can read the archive before printing the path to `pennyos.dump`. A successful read is only the first check. Rehearse a restore before relying on the backup.
+
+If you already ran `make app-down`, start only the existing database. The following commands check for the stored configuration and volume before starting PostgreSQL. They leave the application and migrations stopped.
+
+```sh
+test -f .pennyos-local/app.env &&
+  docker volume inspect pennyos-local_database >/dev/null &&
+  docker compose --project-name pennyos-local --env-file .pennyos-local/app.env \
+    -f compose.app.yaml up --detach --wait --no-recreate postgres &&
+  make app-backup
+```
+
+Run `make app-down` again to leave the stack stopped. If either check fails, locate the matching key file and volume before proceeding.
+
+The archive contains private financial and account data. PostgreSQL compresses the data and leaves the archive **unencrypted**. Keep it in protected storage away from the test host. Store a separate protected copy of `.pennyos-local/app.env` with the matching encryption key and database passwords. The backup excludes current sessions, pending sign-in and setup challenges, and unfinished CSV uploads. It preserves saved previews, applied imports, edits, rules and plans.
+
+To verify a trusted dump, use the [recovery steps](#back-up-and-rehearse-recovery) below with a separate empty database, the original owner `pennyos`, and the restricted `pennyos_runtime` role. Start at `pg_restore` with `BACKUP_DIR` set to the directory containing the dump. A restored app needs a new sign-in with the original authenticator or another configured method. Check a known balance and a previously edited transaction before considering a cutover. Keep the source volume and its configuration intact.
+
 ## Choose the builds and browser address
 
 Use matching Phase 6 checkouts in sibling directories. Run the examples from `pennyos-api`. Both charts accept an image digest. Use the chart directories in the checkouts for this checkpoint. A push to `main` publishes images only. The historical chart versions in the registry refer to earlier software.

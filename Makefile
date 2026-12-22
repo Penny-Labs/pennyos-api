@@ -2,7 +2,7 @@ API_COMMAND := go run ./cmd/api
 DB_START_COMMAND := ./scripts/start-postgres.sh
 IMG ?= pennyos-api:local
 
-.PHONY: build docker-build run start app-up app-status app-down db-start vet test contract-check integration-check e2e-test check migrate-up help
+.PHONY: build docker-build run start app-up app-status app-backup app-down db-start vet test contract-check integration-check e2e-test check migrate-up help
 
 build: ## Build the API binary
 	go build -o bin/pennyos-api ./cmd/api
@@ -21,6 +21,9 @@ app-up: ## Build and start the local UI, API, and PostgreSQL
 
 app-status: ## Show the local app containers and their status
 	./scripts/local-app.sh status
+
+app-backup: ## Save a private database dump from the running local app
+	./scripts/local-app.sh backup
 
 app-down: ## Stop and remove the local app containers, keeping data and credentials
 	./scripts/local-app.sh down

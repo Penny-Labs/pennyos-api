@@ -23,9 +23,12 @@ If you have Make installed, these shortcuts run the same script from the API che
 | --- | --- | --- |
 | Start or resume the full app | `make app-up` | `./scripts/local-app.sh up` |
 | Check container status | `make app-status` | `./scripts/local-app.sh status` |
+| Back up a running app | `make app-backup` | `./scripts/local-app.sh backup` |
 | Stop the app and keep your data | `make app-down` | `./scripts/local-app.sh down` |
 
-`down` keeps the `pennyos-local_database` volume. Preserve its matching `.pennyos-local/app.env` file, which holds the two database passwords and encryption key. Keep this file private. Running `up` again reuses both. Back up retained data before starting a newer checkout. For a lost authenticator, see [recovery](#local-sign-in). The equivalent operator command in this stack is `./scripts/local-app.sh accounts reset tester@example.test`.
+Before upgrading an app that holds records you want to keep, run `make app-backup` while its database is running. It writes a private PostgreSQL dump under `.pennyos-local/backups/`. Protect a separate copy of `.pennyos-local/app.env`. See [local backup and recovery](docs/deploy-and-test.md#back-up-the-local-compose-app) for a stopped app and restore checks.
+
+`down` keeps the `pennyos-local_database` volume. Preserve its matching `.pennyos-local/app.env` file, which holds the two database passwords and encryption key. Keep this file private. Running `up` again reuses both. For a lost authenticator, see [recovery](#local-sign-in). The equivalent operator command in this stack is `./scripts/local-app.sh accounts reset tester@example.test`.
 
 For a private Kubernetes deployment, follow the [installation, verification and recovery guide](docs/deploy-and-test.md). Review the [Phase 1–6 verification results](docs/verification.md) for tested paths and limitations.
 
