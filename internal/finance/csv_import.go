@@ -25,6 +25,7 @@ type csvIssue struct {
 }
 
 type csvInspection struct {
+	ColumnKey    string        `json:"columnKey,omitempty"`
 	Format       csvFormat     `json:"format"`
 	Columns      []csvColumn   `json:"columns"`
 	Standard     bool          `json:"standard"`

@@ -94,6 +94,8 @@ func Register(router chi.Router, access *identity.Service) {
 		handle("POST", "/accounts/{accountId}/imports/uploads", 200, uploadStatement)
 		handle("DELETE", "/accounts/{accountId}/imports/uploads/{uploadId}", 200, discardStatement)
 		handle("POST", "/accounts/{accountId}/imports/inspect", 200, inspectImport)
+		handle("GET", "/accounts/{accountId}/imports/mappings", 200, getMappings)
+		handle("POST", "/accounts/{accountId}/imports/mappings", 200, changeMapping)
 		handle("POST", "/accounts/{accountId}/imports", 201, previewImport)
 		handle("GET", "/imports", 200, recentImports)
 		handle("GET", "/imports/{importId}", 200, readImport)

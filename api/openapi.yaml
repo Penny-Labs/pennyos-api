@@ -1249,6 +1249,53 @@ paths:
                 properties:
                   discarded: { type: boolean }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/imports/mappings:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+      - $ref: "#/components/parameters/AccountID"
+      - name: sourceId
+        in: query
+        required: true
+        description: The verified source supplying this account's activity.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getMappings
+      summary: List reusable column mappings for this account and source
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Saved mapping choices in the selected view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedMappings" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: changeMapping
+      summary: Save, replace or remove a named mapping
+      description: Supply a valid statement and explicit mapping to save or replace. Omit the statement to remove. Saving leaves the temporary upload available for preview. The selected account label and line range are never carried over.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, name, action]
+              properties:
+                version: { type: integer, minimum: 0 }
+                name: { type: string, minLength: 1, maxLength: 80 }
+                action: { type: string, enum: [save, replace, remove] }
+                statement: { $ref: "#/components/schemas/ImportInput" }
+      responses:
+        "200":
+          description: Updated list of saved mappings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedMappings" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/accounts/{accountId}/imports/inspect:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -2523,10 +2570,25 @@ components:
         kindRules: { type: array, items: { $ref: "#/components/schemas/CSVKindRule" } }
         defaultKind: { type: string, description: Use a supported kind or by_sign when a row has no known kind. Defaults to unclassified }
         fallbackDescription: { type: string, maxLength: 240 }
+    SavedMappings:
+      type: object
+      required: [version, items]
+      properties:
+        version: { type: integer, minimum: 0 }
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, columnKey, mapping]
+            properties:
+              name: { type: string }
+              columnKey: { type: string, pattern: '^[a-f0-9]{64}$' }
+              mapping: { $ref: "#/components/schemas/CSVMapping" }
     CSVInspection:
       type: object
       required: [format, columns, standard, mapping, accounts, skipped, total, failed, unclassified, samples]
       properties:
+        columnKey: { type: string, description: Ordered header fingerprint. Headerless statements match by width only. Review examples before using a saved mapping. }
         format: { $ref: "#/components/schemas/CSVFormat" }
         standard: { type: boolean, description: Matches the original PennyOS header }
         columns:

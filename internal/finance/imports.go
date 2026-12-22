@@ -136,18 +136,21 @@ func readStatement(s *scope, r *http.Request) (*account, importInput, error) {
 	if err != nil {
 		return nil, input, err
 	}
+	err = s.prepareStatement(a, &input)
+	return a, input, err
+}
+
+func (s *scope) prepareStatement(a *account, input *importInput) error {
 	if input.SourceID == "" || input.SourceID != a.authority("activity") {
-		return nil, input, invalid("activity_source_required")
+		return invalid("activity_source_required")
 	}
 	if input.UploadID != "" {
 		if input.CSV != "" {
-			return nil, input, invalid("invalid_request")
+			return invalid("invalid_request")
 		}
-		if err := s.openUpload(a, &input); err != nil {
-			return nil, input, err
-		}
+		return s.openUpload(a, input)
 	}
-	return a, input, nil
+	return nil
 }
 
 func inspectImport(s *scope, r *http.Request) (any, error) {
@@ -171,6 +174,7 @@ func inspectImport(s *scope, r *http.Request) (any, error) {
 	})
 	info.Total, info.Failed, info.Unclassified = summary.Total, summary.Failed, summary.Unclassified
 	info.Samples, info.Issues = summary.Samples, summary.Issues
+	info.ColumnKey = info.columnKey()
 	return info, err
 }
 
