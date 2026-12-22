@@ -7,6 +7,7 @@ Start with `POST /accounts`. A checking account with an opening balance can use 
 ```json
 {
   "name": "Checking",
+  "institution": "Wells Fargo",
   "kind": "bank",
   "currency": "USD",
   "owner": "personal",
@@ -15,6 +16,8 @@ Start with `POST /accounts`. A checking account with an opening balance can use 
   "opening": { "date": "2026-04-30", "amount": "1250.50" }
 }
 ```
+
+The optional `institution` field lets you name two accounts “Checking” and distinguish Wells Fargo from Chase. Use the account ID for transactions, rules and imports. Editing the bank name keeps that ID and the account history. On `PUT /accounts/{accountId}`, omit `institution` to keep it or send an empty string to remove it. The API stores the name locally and never contacts the bank.
 
 Use `?mode=fixture` consistently for sample data. This creates a separate set of records even in the same workspace. Requests default to actual records. The API rejects simulation modes. A source label is a human description of a statement. It cannot connect an institution.
 

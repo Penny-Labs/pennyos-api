@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const requiredSchemaVersion = 16
+const requiredSchemaVersion = 17
 
 var errSchemaNotReady = errors.New("database schema is not ready")
 

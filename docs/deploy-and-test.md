@@ -72,7 +72,9 @@ kubectl -n pennyos-review create secret generic pennyos-migrator \
 
 ## Migrate, install and verify
 
-Before upgrading a database you plan to keep, take a backup and rehearse the restore below. Stop writes during an incompatible change. Run the [migration Job](../chart/README.md#configure-postgresql-and-install) with its image set to `ghcr.io/penny-labs/pennyos-api@` followed by the chosen API digest. Wait for completion. The Job gets the owner URL. The running API only needs the restricted URL and the key. The migration ledger in `public.pennyos_schema_migrations` should show version 16 and `dirty = false` for this checkpoint.
+Before upgrading a database you plan to keep, take a backup and rehearse the restore below. Stop writes during an incompatible change. Run the [migration Job](../chart/README.md#configure-postgresql-and-install) with its image set to `ghcr.io/penny-labs/pennyos-api@` followed by the chosen API digest. Wait for completion. The Job gets the owner URL. The running API only needs the restricted URL and the key. The migration ledger in `public.pennyos_schema_migrations` should show version 17 and `dirty = false` for this checkpoint.
+
+Schema 17 adds an optional institution name to each account. Existing accounts start with that field empty. Upgrade the database and API before the UI so users can save a bank when adding or editing an account. Older clients can still edit other account details without clearing the bank.
 
 Schema 15 stores splits on the original transaction. Schema 16 keeps removed manual entries available for restoration. Roll out the matching API first, then the UI. An older API could include removed purchases or ignored amounts in reports. Before rolling back, restore a compatible backup or keep all writes and reads stopped until the matching API is available.
 

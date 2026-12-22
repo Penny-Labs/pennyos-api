@@ -8,14 +8,15 @@ import (
 )
 
 type accountInput struct {
-	Name       string `json:"name"`
-	Kind       string `json:"kind"`
-	Currency   string `json:"currency"`
-	Owner      string `json:"owner"`
-	BusinessID string `json:"businessId,omitempty"`
-	Included   bool   `json:"included"`
-	EmbeddedIn string `json:"embeddedIn,omitempty"`
-	Method     string `json:"method"`
+	Name        string  `json:"name"`
+	Institution *string `json:"institution,omitempty"`
+	Kind        string  `json:"kind"`
+	Currency    string  `json:"currency"`
+	Owner       string  `json:"owner"`
+	BusinessID  string  `json:"businessId,omitempty"`
+	Included    bool    `json:"included"`
+	EmbeddedIn  string  `json:"embeddedIn,omitempty"`
+	Method      string  `json:"method"`
 }
 
 type capabilities struct {
@@ -67,13 +68,20 @@ func (a *account) detail() accountDetail {
 	return accountDetail{*a, a.values, a.statements}
 }
 
-func (s *scope) validateAccount(input accountInput, id string) error {
+func (s *scope) prepareAccount(input *accountInput, id string) error {
 	caps, ok := capabilitiesFor(input.Kind)
 	if !ok {
 		return invalid("invalid_kind")
 	}
+	input.Name = strings.TrimSpace(input.Name)
 	if !validText(input.Name, 120) {
 		return invalid("invalid_name")
+	}
+	if input.Institution != nil {
+		*input.Institution = strings.TrimSpace(*input.Institution)
+		if *input.Institution != "" && !validText(*input.Institution, 120) {
+			return invalid("invalid_institution")
+		}
 	}
 	if !supportedCurrency(input.Currency) {
 		return invalid("unsupported_currency")
@@ -81,7 +89,7 @@ func (s *scope) validateAccount(input accountInput, id string) error {
 	if input.Method != "reported" && (input.Method != "components" || !caps.Holdings) {
 		return invalid("invalid_method")
 	}
-	if err := s.authorizeOwner(input); err != nil {
+	if err := s.authorizeOwner(*input); err != nil {
 		return err
 	}
 	if input.EmbeddedIn != "" {
@@ -111,17 +119,17 @@ func createAccount(s *scope, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	input.Name = strings.TrimSpace(input.Name)
-	if err = s.validateAccount(input.accountInput, ""); err != nil {
+	if err = s.prepareAccount(&input.accountInput, ""); err != nil {
 		return nil, err
 	}
 	if !s.selected(input.accountInput) {
 		return nil, invalid("outside_selection")
 	}
 	var id string
-	err = s.tx.QueryRow(s.ctx, `INSERT INTO pennyos.accounts(workspace_id,mode,name,kind,currency,owner,business_id,included,embedded_in,method)
-        VALUES ($1::uuid,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8,NULLIF($9,'')::uuid,$10) RETURNING id::text`,
-		s.workspace, s.mode, input.Name, input.Kind, input.Currency, input.Owner, input.BusinessID, input.Included, input.EmbeddedIn, input.Method).Scan(&id)
+	err = s.tx.QueryRow(s.ctx, `INSERT INTO pennyos.accounts(workspace_id,mode,name,kind,currency,owner,business_id,included,embedded_in,method,institution)
+        VALUES ($1::uuid,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8,NULLIF($9,'')::uuid,$10,NULLIF($11,'')) RETURNING id::text`,
+		s.workspace, s.mode, input.Name, input.Kind, input.Currency, input.Owner, input.BusinessID,
+		input.Included, input.EmbeddedIn, input.Method, input.Institution).Scan(&id)
 	if err != nil {
 		return nil, err
 	}
@@ -153,11 +161,10 @@ func editAccount(s *scope, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	input.Name = strings.TrimSpace(input.Name)
 	if input.Currency != a.Currency || input.Kind != a.Kind {
 		return nil, invalid("immutable_account_type")
 	}
-	if err = s.validateAccount(input, a.ID); err != nil {
+	if err = s.prepareAccount(&input, a.ID); err != nil {
 		return nil, err
 	}
 	if input.Owner != a.Owner || input.BusinessID != a.BusinessID || input.Method != a.Method {
@@ -171,9 +178,10 @@ func editAccount(s *scope, r *http.Request) (any, error) {
 		}
 	}
 	_, err = s.tx.Exec(s.ctx, `UPDATE pennyos.accounts
-        SET name=$1,owner=$2,business_id=NULLIF($3,'')::uuid,included=$4,embedded_in=NULLIF($5,'')::uuid,method=$6
+        SET name=$1,owner=$2,business_id=NULLIF($3,'')::uuid,included=$4,embedded_in=NULLIF($5,'')::uuid,method=$6,
+            institution=NULLIF(COALESCE($9,institution),'')
         WHERE workspace_id=$7::uuid AND id=$8::uuid`,
-		input.Name, input.Owner, input.BusinessID, input.Included, input.EmbeddedIn, input.Method, s.workspace, a.ID)
+		input.Name, input.Owner, input.BusinessID, input.Included, input.EmbeddedIn, input.Method, s.workspace, a.ID, input.Institution)
 	if err != nil {
 		return nil, err
 	}
@@ -219,10 +227,10 @@ func (s *scope) accounts(id string) ([]*account, error) {
 
 func (s *scope) accountList(id string, archived bool) ([]*account, error) {
 	rows, err := s.tx.Query(s.ctx, `SELECT id::text,name,kind,currency,owner,COALESCE(business_id::text,''),
-        included,COALESCE(embedded_in::text,''),method
+        included,COALESCE(embedded_in::text,''),method,institution
         FROM pennyos.accounts WHERE workspace_id=$1::uuid AND mode=$2 AND ($3='' OR id::text=$3)
         AND (archived_at IS NOT NULL)=$4
-        ORDER BY lower(name),id`, s.workspace, s.mode, id, archived)
+        ORDER BY lower(name),lower(institution),id`, s.workspace, s.mode, id, archived)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +240,7 @@ func (s *scope) accountList(id string, archived bool) ([]*account, error) {
 	ids := []string{}
 	for rows.Next() {
 		a := &account{Mode: s.mode, Sources: []source{}, values: []valuation{}, statements: []statement{}}
-		err = rows.Scan(&a.ID, &a.Name, &a.Kind, &a.Currency, &a.Owner, &a.BusinessID, &a.Included, &a.EmbeddedIn, &a.Method)
+		err = rows.Scan(&a.ID, &a.Name, &a.Kind, &a.Currency, &a.Owner, &a.BusinessID, &a.Included, &a.EmbeddedIn, &a.Method, &a.Institution)
 		if err != nil {
 			return nil, err
 		}

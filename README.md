@@ -30,7 +30,7 @@ Before upgrading an app that holds records you want to keep, run `make app-backu
 
 `down` keeps the `pennyos-local_database` volume. Preserve its matching `.pennyos-local/app.env` file, which holds the two database passwords and encryption key. Keep this file private. Running `up` again reuses both. For a lost authenticator, see [recovery](#local-sign-in). The equivalent operator command in this stack is `./scripts/local-app.sh accounts reset tester@example.test`.
 
-For a private Kubernetes deployment, follow the [installation, verification and recovery guide](docs/deploy-and-test.md). Use the [local finance guide](https://github.com/Penny-Labs/pennyos-app/blob/main/docs/local-finance.md) to compare workflows. Review the [phase 1–6 verification results](docs/verification.md) for schema 16 upgrade rehearsals, local tests and limitations.
+For a private Kubernetes deployment, follow the [installation, verification and recovery guide](docs/deploy-and-test.md). Use the [local finance guide](https://github.com/Penny-Labs/pennyos-app/blob/main/docs/local-finance.md) to compare workflows. Review the [phase 1–6 verification results](docs/verification.md) for upgrade rehearsals, local tests and limitations.
 
 ## Run locally
 
@@ -129,7 +129,7 @@ make run
 
 For a retained database, reuse its saved encryption key. `make start` stores its generated key in `.pennyos-local/secret-key`. Preserve the key with the database backup so existing authenticator secrets and fixture credentials can be read after restore. Set the database URLs and key through the process environment or a protected `.env` file. A migration or role setup command needs its own owner URL. The API process uses only the restricted URL. PostgreSQL roles are shared by databases on the same cluster. Use the existing role password when provisioning another database on that cluster.
 
-Both health endpoints return `text/plain; charset=utf-8`. `/readyz` returns HTTP `200` when the key is configured, the restricted login can connect, and the schema has a clean migration ledger at version 16 or later. It returns `503` otherwise. The database check times out after two seconds.
+Both health endpoints return `text/plain; charset=utf-8`. `/readyz` returns HTTP `200` when the key is configured, the restricted login can connect, and the schema has a clean migration ledger at version 17 or later. It returns `503` otherwise. The database check times out after two seconds.
 
 ### Apply changes and recover
 

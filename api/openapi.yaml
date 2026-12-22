@@ -2979,6 +2979,10 @@ components:
       required: [name, kind, currency, owner, included, method]
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
+        institution:
+          type: string
+          maxLength: 120
+          description: Optional bank or financial institution name. On edit, omit to keep the existing value or send an empty string to clear it.
         kind: { type: string, enum: [bank, card, loan, brokerage, retirement, hsa, asset, property, liability, ownership] }
         currency: { type: string, enum: [USD, CAD, EUR, GBP, AUD, CHF] }
         owner: { type: string, enum: [personal, joint, household, business] }
