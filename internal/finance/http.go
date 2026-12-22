@@ -57,6 +57,8 @@ func Register(router chi.Router, access *identity.Service) {
 		handle("GET", "/labels", 200, listLabels)
 		handle("GET", "/schedule", 200, getSchedule)
 		handle("PUT", "/schedule", 200, saveSchedule)
+		handle("GET", "/alert-state", 200, getAlertState)
+		handle("PUT", "/alert-state", 200, saveAlertState)
 		handle("GET", "/recurring", 200, recurringSuggestions)
 		handle("GET", "/credit", 200, getCredit)
 		handle("PUT", "/credit", 200, saveCredit)

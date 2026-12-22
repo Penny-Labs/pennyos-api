@@ -1654,6 +1654,39 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RecurringSeries" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/alert-state:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: getAlertState
+      summary: Read personal dismissals and snoozes for this view
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Alert preferences for the current user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertState" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: saveAlertState
+      summary: Replace personal dismissals and snoozes for this view
+      description: Use the current version. Omit a fingerprint to restore its alert. Expired snoozes are discarded on save.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertState" }
+      responses:
+        "200":
+          description: Saved preferences
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertState" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/credit:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -2228,6 +2261,18 @@ components:
           name: { type: string }
           transactions: { type: integer, minimum: 0 }
           rules: { type: integer, minimum: 0 }
+    AlertState:
+      type: object
+      additionalProperties: false
+      required: [version, hidden]
+      properties:
+        version: { type: integer, minimum: 0 }
+        hidden:
+          type: object
+          description: Maps a 64-character lowercase hex fingerprint to a UTC date to show the alert again. A blank string dismisses that occurrence.
+          additionalProperties:
+            type: string
+            pattern: '^([0-9]{4}-[0-9]{2}-[0-9]{2})?$'
     Schedule:
       type: object
       additionalProperties: false
