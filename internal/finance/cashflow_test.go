@@ -1,11 +1,49 @@
 package finance
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
 	"slices"
+	"strings"
 	"testing"
 )
 
 const april = "from=2026-04-01&through=2026-04-30"
+
+func TestActivityJSONMatchesReportAcrossWrites(t *testing.T) {
+	r := activityReport{Records: []*flowRecord{}}
+	r.Period.AccountIDs = []string{"example"}
+	r.Totals.Spending = "123.45"
+	r.Categories = []categoryTotal{{Category: "Café & shop"}}
+	r.Debts = []debt{{Payments: []string{"payment"}}}
+	for _, count := range []int{0, 1, 200} {
+		for len(r.Records) < count {
+			row := &flowRecord{Treatment: "movement", Match: "matched", Counterpart: "payment"}
+			row.Entry.Description = "Café, \"North\"\n<market>"
+			row.Details.Notes = strings.Repeat("a", len(r.Records))
+			r.Records = append(r.Records, row)
+		}
+		want, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var written, compact bytes.Buffer
+		if err := r.writeJSON(&written); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Compact(&compact, written.Bytes()); err != nil || !bytes.Equal(compact.Bytes(), want) {
+			t.Fatalf("changed JSON for %d records: %v", count, err)
+		}
+		client, server := io.Pipe()
+		_ = client.Close()
+		if err := r.writeJSON(server); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("missing write error for %d records: %v", count, err)
+		}
+		_ = server.Close()
+	}
+}
 
 func (f *fixture) activity() activityReport {
 	f.t.Helper()
@@ -49,7 +87,7 @@ func (r activityReport) find(t *testing.T, external string) flowRecord {
 	t.Helper()
 	for _, e := range r.Records {
 		if e.Entry.ExternalID == external {
-			return e
+			return *e
 		}
 	}
 	t.Fatalf("missing %s", external)
@@ -225,7 +263,8 @@ func TestDoNotGuessMovementMatches(t *testing.T) {
 		for _, e := range items {
 			groups.add(e)
 			report.Totals.Unmatched++
-			report.Records = append(report.Records, e.flow(""))
+			line := e.flow("")
+			report.Records = append(report.Records, &line)
 		}
 		groups.finish(&report)
 		if report.Totals.Unmatched != len(items) {

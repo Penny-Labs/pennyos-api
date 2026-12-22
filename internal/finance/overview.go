@@ -54,7 +54,7 @@ type component struct {
 type overview struct {
 	balanceSheet
 	Flow       flowTotals      `json:"flow"`
-	Recent     []flowRecord    `json:"recent"`
+	Recent     []*flowRecord   `json:"recent"`
 	Categories []categoryTotal `json:"categories"`
 }
 

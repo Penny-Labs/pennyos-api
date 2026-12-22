@@ -1,7 +1,10 @@
 package finance
 
 import (
+	"bufio"
 	"cmp"
+	"encoding/json"
+	"io"
 	"net/http"
 	"slices"
 
@@ -68,13 +71,43 @@ type debt struct {
 }
 
 type activityReport struct {
+	activitySummary
+	Records []*flowRecord `json:"records"`
+}
+
+type activitySummary struct {
 	Period     period              `json:"period"`
 	Totals     flowTotals          `json:"totals"`
 	Categories []categoryTotal     `json:"categories"`
-	Records    []flowRecord        `json:"records"`
 	Coverage   []*activityCoverage `json:"coverage"`
 	Debts      []debt              `json:"debts"`
 	GrossDebt  *string             `json:"grossDebt"`
+}
+
+// Reconciliation needs the final set of movement matches, but encoding the
+// report needn't allocate a second copy of the ledger. Write one record at
+// a time after the workspace transaction has released its locks.
+func (r activityReport) writeJSON(w io.Writer) error {
+	summary, err := json.Marshal(r.activitySummary)
+	if err != nil {
+		return err
+	}
+	out := bufio.NewWriterSize(w, 32<<10)
+	// Extend the summary object with the records array. Buffered writes
+	// preserve the first error for the next Encode or Flush.
+	_, _ = out.Write(summary[:len(summary)-1])
+	_, _ = out.WriteString(`,"records":[`)
+	enc := json.NewEncoder(out)
+	for i, line := range r.Records {
+		if i > 0 {
+			_ = out.WriteByte(',')
+		}
+		if err := enc.Encode(line); err != nil {
+			return err
+		}
+	}
+	_, _ = out.WriteString("]}\n")
+	return out.Flush()
 }
 
 func (s *scope) cashPeriod() (selection, error) {
@@ -126,7 +159,10 @@ func getActivity(s *scope, _ *http.Request) (any, error) {
 // Overview and Activity read the same ordered stream. Keep the full detail
 // only for Activity. A positive recent limit never limits the totals.
 func (s *scope) activityReport(p selection, recent int) (activityReport, error) {
-	r := activityReport{Period: p.period, Coverage: []*activityCoverage{}, Debts: []debt{}, Records: []flowRecord{}}
+	r := activityReport{
+		activitySummary: activitySummary{Period: p.period, Coverage: []*activityCoverage{}, Debts: []debt{}},
+		Records:         []*flowRecord{},
+	}
 	sources := map[string]*activityCoverage{}
 	ids := []string{}
 	for _, a := range p.accounts {
@@ -167,7 +203,9 @@ func (s *scope) activityReport(p selection, recent int) (activityReport, error) 
 		}
 		amounts.add(&r.Totals, line)
 		if recent == 0 || len(r.Records) < recent {
-			r.Records = append(r.Records, line)
+			// Grow the index without copying every previously retained transaction.
+			saved := line
+			r.Records = append(r.Records, &saved)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -302,8 +340,7 @@ func (groups movementGroups) finish(r *activityReport) {
 			r.Totals.Unmatched -= 2
 		}
 	}
-	for i := range r.Records {
-		line := &r.Records[i]
+	for _, line := range r.Records {
 		if line.Treatment != "movement" {
 			continue
 		}

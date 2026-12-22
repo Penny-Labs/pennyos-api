@@ -172,6 +172,10 @@ func handler(access *identity.Service, status int, fn operation) http.HandlerFun
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
+		if report, ok := result.(activityReport); ok {
+			_ = report.writeJSON(w)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(result)
 	}
 }
