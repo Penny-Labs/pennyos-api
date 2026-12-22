@@ -43,20 +43,21 @@ type revision struct {
 }
 
 type transaction struct {
-	ID            string             `json:"id"`
-	AccountID     string             `json:"accountId"`
-	SourceID      string             `json:"sourceId"`
-	Revision      int                `json:"revision"`
-	ImportID      string             `json:"importId,omitempty"`
-	ObservedAt    time.Time          `json:"observedAt"`
-	Entry         entryData          `json:"entry"`
-	Details       transactionDetails `json:"details"`
-	DetailVersion int                `json:"detailVersion"`
-	ReviewKey     string             `json:"reviewKey"`
-	SourceValues  *editableFields    `json:"sourceValues,omitempty"`
-	Corrected     bool               `json:"corrected"`
-	Rule          *ruleResult        `json:"rule,omitempty"`
-	History       []revision         `json:"history,omitempty"`
+	ID             string             `json:"id"`
+	AccountID      string             `json:"accountId"`
+	SourceID       string             `json:"sourceId"`
+	Revision       int                `json:"revision"`
+	ImportID       string             `json:"importId,omitempty"`
+	ObservedAt     time.Time          `json:"observedAt"`
+	Entry          entryData          `json:"entry"`
+	Details        transactionDetails `json:"details"`
+	DetailVersion  int                `json:"detailVersion"`
+	ReviewKey      string             `json:"reviewKey"`
+	RecurringMatch string             `json:"recurringMatch,omitempty"`
+	SourceValues   *editableFields    `json:"sourceValues,omitempty"`
+	Corrected      bool               `json:"corrected"`
+	Rule           *ruleResult        `json:"rule,omitempty"`
+	History        []revision         `json:"history,omitempty"`
 }
 
 func (c *classification) normalize() string {
@@ -341,6 +342,11 @@ func (s *scope) transaction(id string) (transaction, error) {
 	}
 	if a.authority("activity") != e.SourceID {
 		return e, missing
+	}
+	if a.Included {
+		if k, ok := e.recurringKey(); ok {
+			e.RecurringMatch = k.match
+		}
 	}
 	rows, err := s.tx.Query(s.ctx, `SELECT revision,COALESCE(import_id::text,''),observed_at,original
         FROM pennyos.activity_revisions WHERE workspace_id=$1::uuid AND entry_id=$2::uuid ORDER BY revision DESC`, s.workspace, e.ID)

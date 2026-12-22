@@ -16,13 +16,15 @@ type occurrence struct {
 }
 
 type recurringSeries struct {
-	AccountID string       `json:"accountId"`
-	Name      string       `json:"name"`
-	Match     string       `json:"match"`
-	Currency  string       `json:"currency"`
-	Kind      string       `json:"kind"`
-	Frequency string       `json:"frequency"`
-	History   []occurrence `json:"history"`
+	AccountID   string       `json:"accountId"`
+	Name        string       `json:"name"`
+	Match       string       `json:"match"`
+	Currency    string       `json:"currency"`
+	Kind        string       `json:"kind"`
+	Frequency   string       `json:"frequency"`
+	TrackedOnly bool         `json:"trackedOnly,omitempty"`
+	TrackedBy   []string     `json:"trackedBy,omitempty"`
+	History     []occurrence `json:"history"`
 }
 
 // Strip only obvious trailing statement references. Preserve location,
@@ -31,6 +33,33 @@ var trailingReference = regexp.MustCompile(`(?i)\s+(?:(?:ref(?:erence)?|order|tx
 
 func seriesName(description string) string {
 	return strings.ToLower(strings.Join(strings.Fields(trailingReference.ReplaceAllString(description, "")), " "))
+}
+
+type recurringKey struct {
+	account, match string
+	income         bool
+}
+
+func (e transaction) recurringKey() (recurringKey, bool) {
+	if e.Details.Ignored || e.Details.Pending || e.Entry.Amount == "0.00" {
+		return recurringKey{}, false
+	}
+	income := !strings.HasPrefix(e.Entry.Amount, "-")
+	switch e.Entry.Kind {
+	case "expense", "loan_payment":
+		if income {
+			return recurringKey{}, false
+		}
+	case "income":
+		if !income {
+			return recurringKey{}, false
+		}
+	case "unclassified":
+	default:
+		return recurringKey{}, false
+	}
+	k := recurringKey{e.AccountID, seriesName(e.Entry.Description), income}
+	return k, k.match != ""
 }
 
 func frequency(days int) string {
@@ -74,6 +103,26 @@ func cadence(history []occurrence) string {
 }
 
 func recurringSuggestions(s *scope, _ *http.Request) (any, error) {
+	tracked := map[recurringKey][]recurringItem{}
+	if values, ok := s.query["tracked"]; ok {
+		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+			return nil, invalid("invalid_selection")
+		}
+		if values[0] == "true" {
+			plan, err := s.schedule()
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range plan.Items {
+				if item.AccountID == "" || item.Status == "dismissed" {
+					continue
+				}
+				match := cmp.Or(item.Match, seriesName(item.Name))
+				k := recurringKey{item.AccountID, match, item.Kind == "income"}
+				tracked[k] = append(tracked[k], item)
+			}
+		}
+	}
 	accounts, err := s.accounts("")
 	if err != nil {
 		return nil, err
@@ -94,38 +143,20 @@ func recurringSuggestions(s *scope, _ *http.Request) (any, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	type key struct {
-		account, match string
-		income         bool
-	}
-	series := map[key]*recurringSeries{}
+	series := map[recurringKey]*recurringSeries{}
 	for rows.Next() {
 		e, err := scanTransaction(rows)
 		if err != nil {
 			return nil, err
 		}
-		if e.Details.Ignored || e.Details.Pending || e.Entry.Amount == "0.00" {
+		k, ok := e.recurringKey()
+		if !ok {
 			continue
 		}
-		income := !strings.HasPrefix(e.Entry.Amount, "-")
-		switch e.Entry.Kind {
-		case "expense", "loan_payment":
-			if income {
-				continue
-			}
-		case "income":
-			if !income {
-				continue
-			}
-		case "unclassified":
-		default:
-			continue
-		}
-		k := key{e.AccountID, seriesName(e.Entry.Description), income}
 		item := series[k]
 		if item == nil {
 			kind := "bill"
-			if income {
+			if k.income {
 				kind = "income"
 			} else if strings.Contains(strings.ToLower(e.Entry.Category), "subscription") {
 				kind = "subscription"
@@ -141,10 +172,21 @@ func recurringSuggestions(s *scope, _ *http.Request) (any, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for _, item := range series {
-		if item.Frequency = cadence(item.History); item.Frequency != "" {
-			results = append(results, *item)
+	for key, item := range series {
+		for _, match := range tracked[key] {
+			item.TrackedBy = append(item.TrackedBy, match.ID)
 		}
+		item.Frequency = cadence(item.History)
+		if item.Frequency == "" {
+			if len(item.TrackedBy) == 0 {
+				continue
+			}
+			// A deliberate choice can be tracked before there is enough
+			// history to infer an interval. Never suggest it to the user.
+			item.TrackedOnly = true
+			item.Frequency = tracked[key][0].Frequency
+		}
+		results = append(results, *item)
 	}
 	slices.SortFunc(results, func(a, b recurringSeries) int {
 		return cmp.Or(strings.Compare(b.History[0].Date, a.History[0].Date), strings.Compare(a.Match, b.Match), strings.Compare(a.AccountID, b.AccountID))

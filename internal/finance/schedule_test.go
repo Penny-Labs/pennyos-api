@@ -78,3 +78,41 @@ func TestRecurringSuggestionsAndSchedule(t *testing.T) {
 	next.Items[0].Frequency = "unknown"
 	f.request("PUT", "schedule", next, 400)
 }
+
+func TestTrackFromFirstTransaction(t *testing.T) {
+	f := newFixture(t)
+	account := f.open("bank", "200")
+	f.importRows(account, "one,2026-04-01,Arts Club REF 54823,-18,USD,expense,Subscriptions,,\nrefund,2026-04-02,Arts Club,18,USD,refund,Subscriptions,,")
+	entries := f.entries(account)
+	detail := func(e transaction) transaction {
+		return decode[transaction](t, f.request("GET", "transactions/"+e.ID, nil, 200))
+	}
+	if detail(entries[0]).RecurringMatch != "" || detail(entries[1]).RecurringMatch != "arts club" {
+		t.Fatal("wrong tracking eligibility")
+	}
+	plan := decode[schedule](t, f.request("GET", "schedule", nil, 200))
+	plan.Items = append(plan.Items, recurringItem{ID: "choice", Name: "Museum", AccountID: account.ID, Match: "arts club", Kind: "subscription", Amount: "18.00", Currency: "USD", Status: "active", Start: "2026-04-01", Frequency: "monthly"})
+	f.request("PUT", "schedule", plan, 200)
+	f.with("tracked=typo").request("GET", "recurring", nil, 400)
+	for _, other := range []*fixture{f, f.with("tracked=false"), f.with("mode=fixture&tracked=true"), f.anotherWorkspace().with("tracked=true")} {
+		if len(decode[[]recurringSeries](t, other.request("GET", "recurring", nil, 200))) > 0 {
+			t.Fatal("unrequested or out-of-scope history")
+		}
+	}
+	get := func() []recurringSeries {
+		return decode[[]recurringSeries](t, f.with("tracked=true").request("GET", "recurring", nil, 200))
+	}
+	results := get()
+	if len(results) != 1 || !results[0].TrackedOnly || results[0].TrackedBy[0] != "choice" || len(results[0].History) != 1 || results[0].History[0].EntryID != entries[1].ID {
+		t.Fatalf("missing first payment %+v", results)
+	}
+	f.importRows(account, "two,2026-05-01,Arts Club REF 98872,-20,USD,expense,Subscriptions,,")
+	results = get()
+	if len(results[0].History) != 2 || results[0].History[0].Amount != "20.00" {
+		t.Fatal("second payment not linked")
+	}
+	f.importRows(account, "three,2026-06-01,Arts Club REF 11122,-20,USD,expense,Subscriptions,,")
+	if result := get(); len(result) != 1 || result[0].TrackedOnly || result[0].TrackedBy[0] != "choice" {
+		t.Fatal("overlapping detected and tracked series")
+	}
+}

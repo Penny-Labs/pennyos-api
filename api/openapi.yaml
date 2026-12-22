@@ -1608,6 +1608,11 @@ paths:
       operationId: getRecurring
       summary: Read possible recurring bills, subscriptions and income
       description: Compares recent intervals on each selected account and returns up to six observations per pattern. Suggestions never modify the schedule.
+      parameters:
+        - name: tracked
+          in: query
+          description: Include history for account-linked scheduled items even before a pattern emerges. Such rows have trackedOnly set and use the saved frequency.
+          schema: { type: boolean, default: false }
       security: [{ session: [] }]
       responses:
         "200":
@@ -2245,10 +2250,12 @@ components:
           match: { type: string }
           currency: { type: string }
           kind: { type: string, enum: [bill, subscription, income] }
-          frequency: { type: string, enum: [weekly, biweekly, monthly, quarterly, semiannual, annual] }
+          frequency: { type: string, enum: [weekly, biweekly, monthly, quarterly, semiannual, annual, once] }
+          trackedOnly: { type: boolean }
+          trackedBy: { type: array, items: { type: string } }
           history:
             type: array
-            minItems: 2
+            minItems: 1
             maxItems: 6
             items:
               type: object
@@ -2292,6 +2299,7 @@ components:
       required: [id, accountId, sourceId, revision, entry, observedAt, corrected, detailVersion, details, reviewKey]
       properties:
         reviewKey: { type: string, pattern: '^[0-9a-f]{32}$', description: Opaque concurrency key for batch edits. }
+        recurringMatch: { type: string, description: Merchant matching key on eligible transaction details. Use with the same account and direction when creating a schedule. }
         detailVersion: { type: integer, minimum: 0 }
         details: { $ref: "#/components/schemas/TransactionDetails" }
         sourceValues:
