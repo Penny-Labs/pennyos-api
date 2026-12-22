@@ -40,7 +40,7 @@ Gross debt is the sum of known included card, loan and other liability balances 
 
 ## What is the selected position worth?
 
-Request `GET /overview` with the same filters. The response includes the activity totals above, account composition, portfolio and net worth, dated observations, and changes. Start with `composition`. Each line includes the account, its authoritative source, positions when available and the reason it contributes or stays out.
+Use `GET /balance-sheet` for net worth, portfolio value, account composition, dated observations and changes. It accepts the same date, view and account filters as `GET /overview` and skips transaction reads. Start with `composition`. Each line includes the account, its authoritative source, positions when available and the reason it contributes or stays out.
 
 1. Resolve the union of accounts in selected views and apply the optional account filter. Excluded accounts contribute nothing. A personal stake stays out whenever its underlying business view is selected, even if a narrower account filter leaves out some business accounts. Choose Personal without that business to review the stake.
 2. Take the latest authoritative value on or before the end date. For reported equity, holdings are supporting detail only. For component valuation, use the sum of the complete positions statement, including any cash position. An explicit unknown replaces a previous known observation. Missing or mismatched basis does not change market value.
@@ -83,7 +83,9 @@ You can correct a displayed name, posting date or amount, add notes, record a pa
 
 Pending and ignored rows remain searchable and exportable. They contribute nothing to cash flow, movement matching or debt payments. When both flags apply, the report counts the row as ignored. The tax-deductible flag is a personal label and has no effect on calculations. Account exclusions and unsupported currencies still take precedence.
 
-The overview includes the five latest rows and category totals for the same selection as its cash flow. When saving details, send the revision and detail version that you reviewed. An HTTP 409 means another edit or an import has changed the record. Reload before retrying.
+Use `GET /overview` to add cash flow to the balance sheet. The API reads the selected activity one row at a time and keeps the five latest rows for display. Totals and categories use the whole period. A recent transfer can match a much older row in the same selection. The amount of memory needed for grouping depends on the number of categories and distinct movement references.
+
+`GET /activity` returns every detailed row in the selection for inspection and export. Limit the dates or accounts when you only need a subset. When saving details, send the revision and detail version that you reviewed. An HTTP 409 means another edit or an import has changed the record. Reload before retrying.
 
 Use `GET /activity?importId={importId}` to review the transactions last added or changed by an applied file on the current activity source. With no start date, the report includes the file's current revisions across all dates. A duplicate leaves the original revision and its review status intact. A later changed statement entry reopens review. Other personal edits remain attached.
 

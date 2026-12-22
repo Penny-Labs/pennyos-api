@@ -1960,6 +1960,26 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ActivityReport" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/workspaces/{workspaceId}/finance/balance-sheet:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceID"
+      - $ref: "#/components/parameters/Mode"
+      - $ref: "#/components/parameters/Views"
+    get:
+      operationId: getBalanceSheet
+      summary: Read net worth, portfolio and dated balances without loading activity
+      security: [{ session: [] }]
+      parameters:
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/Through"
+        - $ref: "#/components/parameters/Accounts"
+      responses:
+        "200":
+          description: Account values, coverage and changes from recorded observations
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BalanceSheet" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/workspaces/{workspaceId}/finance/overview:
     parameters:
       - $ref: "#/components/parameters/WorkspaceID"
@@ -2144,13 +2164,19 @@ components:
         amount: { type: string, pattern: '^-?[0-9]+\.[0-9]{2}$' }
         components: { type: array, items: { $ref: "#/components/schemas/AccountAmount" } }
     Overview:
+      allOf:
+        - $ref: "#/components/schemas/BalanceSheet"
+        - type: object
+          required: [flow, recent, categories]
+          properties:
+            flow: { $ref: "#/components/schemas/FlowTotals" }
+            recent: { type: array, maxItems: 5, items: { $ref: "#/components/schemas/FlowRecord" } }
+            categories: { type: array, items: { $ref: "#/components/schemas/CategoryTotal" } }
+    BalanceSheet:
       type: object
-      required: [period, flow, netWorth, assets, deductions, portfolio, composition, history, netChange, portfolioChange]
+      required: [period, netWorth, assets, deductions, portfolio, composition, history, netChange, portfolioChange]
       properties:
         period: { $ref: "#/components/schemas/ReportPeriod" }
-        flow: { $ref: "#/components/schemas/FlowTotals" }
-        recent: { type: array, maxItems: 5, items: { $ref: "#/components/schemas/FlowRecord" } }
-        categories: { type: array, items: { $ref: "#/components/schemas/CategoryTotal" } }
         netWorth: { $ref: "#/components/schemas/Measure" }
         assets: { $ref: "#/components/schemas/Measure" }
         deductions: { $ref: "#/components/schemas/Measure" }

@@ -52,18 +52,22 @@ type component struct {
 }
 
 type overview struct {
-	Period          period          `json:"period"`
-	Flow            flowTotals      `json:"flow"`
-	Recent          []flowRecord    `json:"recent"`
-	Categories      []categoryTotal `json:"categories"`
-	NetWorth        measure         `json:"netWorth"`
-	Assets          measure         `json:"assets"`
-	Deductions      measure         `json:"deductions"`
-	Portfolio       measure         `json:"portfolio"`
-	Composition     []component     `json:"composition"`
-	History         []snapshot      `json:"history"`
-	NetChange       *change         `json:"netChange"`
-	PortfolioChange *change         `json:"portfolioChange"`
+	balanceSheet
+	Flow       flowTotals      `json:"flow"`
+	Recent     []flowRecord    `json:"recent"`
+	Categories []categoryTotal `json:"categories"`
+}
+
+type balanceSheet struct {
+	Period          period      `json:"period"`
+	NetWorth        measure     `json:"netWorth"`
+	Assets          measure     `json:"assets"`
+	Deductions      measure     `json:"deductions"`
+	Portfolio       measure     `json:"portfolio"`
+	Composition     []component `json:"composition"`
+	History         []snapshot  `json:"history"`
+	NetChange       *change     `json:"netChange"`
+	PortfolioChange *change     `json:"portfolioChange"`
 }
 
 func getOverview(s *scope, _ *http.Request) (any, error) {
@@ -75,15 +79,26 @@ func getOverview(s *scope, _ *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	report := s.overview(p)
-	report.Flow = activity.Totals
-	report.Categories = activity.Categories
-	report.Recent = activity.Records
-	return report, nil
+	return overview{
+		balanceSheet: s.balanceSheet(p),
+		Flow:         activity.Totals,
+		Categories:   activity.Categories,
+		Recent:       activity.Records,
+	}, nil
 }
 
-func (s *scope) overview(p selection) overview {
-	report := overview{Period: p.period, Composition: []component{}}
+// Account values and history depend on dated valuations and holdings alone.
+// A balance-only request never needs transaction notes, matches or categories.
+func getBalanceSheet(s *scope, _ *http.Request) (any, error) {
+	p, err := s.selectPeriod()
+	if err != nil {
+		return nil, err
+	}
+	return s.balanceSheet(p), nil
+}
+
+func (s *scope) balanceSheet(p selection) balanceSheet {
+	report := balanceSheet{Period: p.period, Composition: []component{}}
 	businesses := map[string]*business{}
 	for i, b := range s.businesses {
 		businesses[b.ID] = &s.businesses[i]
@@ -125,7 +140,7 @@ func signedBalance(amount *string, debt bool) *string {
 
 // Assets use signed equity. Liabilities are stored as positive amounts owed
 // and only their net-worth contributions are negated.
-func (r *overview) include(item *component, unsupported bool) {
+func (r *balanceSheet) include(item *component, unsupported bool) {
 	a := item.Account
 	if unsupported {
 		item.Treatment = "unsupported_fx"

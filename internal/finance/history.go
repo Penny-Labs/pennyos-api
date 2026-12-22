@@ -32,7 +32,7 @@ type change struct {
 // Current balances may have different effective dates. History, in contrast,
 // uses only observations on each exact date. No carry, interpolation or
 // extrapolation. A second entry for a date corrects the first one.
-func (r *overview) history() {
+func (r *balanceSheet) history() {
 	dates := map[string]*snapshot{}
 	investments := map[string]bool{}
 	for _, item := range r.Composition {

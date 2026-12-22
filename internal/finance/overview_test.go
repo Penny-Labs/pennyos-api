@@ -1,6 +1,9 @@
 package finance
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func (f *fixture) overview() overview {
 	f.t.Helper()
@@ -36,6 +39,37 @@ func assertAmount(t *testing.T, got *string, want string) {
 	if *got != want {
 		t.Fatalf("got %s, want %s", *got, want)
 	}
+}
+
+func TestBalanceSheetOmitsActivityAndMatchesOverview(t *testing.T) {
+	f := newFixture(t)
+	bank := f.open("bank", "500")
+	f.value(bank, "2026-04-01", "425")
+	f.importRows(bank, "rent,2026-04-06,Rent,-75,USD,expense,Housing,,")
+	fund := f.open("brokerage", "230")
+	f.positions(fund, "2026-04-30", object{"symbol": "FUND", "quantity": "5", "value": "225"})
+	f.open("loan", "80")
+	for _, filter := range []string{april, april + "&accounts=" + bank.ID, "through=2026-04-15", "mode=fixture"} {
+		selected := f.with(filter)
+		body := selected.request("GET", "balance-sheet", nil, 200)
+		fields := decode[object](t, body)
+		for _, key := range []string{"flow", "categories", "recent", "records"} {
+			if _, ok := fields[key]; ok {
+				t.Fatalf("unexpected activity field %q", key)
+			}
+		}
+		sheet := decode[balanceSheet](t, body)
+		if !reflect.DeepEqual(sheet, selected.overview().balanceSheet) {
+			t.Fatalf("balance sheet and overview differ for %q", filter)
+		}
+		if filter == april {
+			assertAmount(t, sheet.NetWorth.Value, "650.00")
+			assertAmount(t, sheet.Portfolio.Value, "230.00")
+		}
+	}
+	f.with("from=2026-04-30&through=2026-04-01").request("GET", "balance-sheet", nil, 400)
+	f.with("mode=fixture&accounts="+bank.ID).request("GET", "balance-sheet", nil, 404)
+	f.anotherWorkspace().with("accounts="+bank.ID).request("GET", "balance-sheet", nil, 404)
 }
 
 func TestOverviewEquityOrComponentsAndDebt(t *testing.T) {

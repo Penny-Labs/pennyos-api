@@ -21,7 +21,7 @@ type selection struct {
 	accounts []*account
 }
 
-// Both reports use the same inclusive UTC range and authorized account set.
+// Reports use the same inclusive UTC range and authorized account set.
 // An unknown filter never silently broadens the result to all accounts.
 func (s *scope) selectPeriod() (selection, error) {
 	p := selection{period: period{
